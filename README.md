@@ -52,16 +52,18 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - New folder from the `folder-plus` button at the top of the list.
 - A folder head shows a colored tile, the name, a `+` for a new space in it, the count of its spaces and a fold arrow. Click the head to fold it.
 - Folded, the head still shows the most urgent agent state of its spaces (a spinner or a dot).
-- Drag a head to reorder folders.
-- Right-click a head: color swatches, New space here, Edit folder…, Delete folder.
+- Drag a head to reorder folders. Dropped on a head inside another folder, it moves into that folder.
+- Right-click a head: color swatches, New space here, New folder here, Edit folder…, Delete folder.
+- Folders nest three levels deep: New folder here makes one inside, and Edit folder moves one. A folder inside another sits one step further in, folds with it, and its head counts the spaces of every folder inside it.
 - Edit folder:
   - Name.
   - Start new spaces in: the directory its `+` and New space here open a space in, with Choose… and path completion. A path that is not a directory shows an error.
   - Collect spaces from: comma-separated rules, explained with examples under [Configuration](#configuration). It follows the start folder until you edit it.
+  - Inside folder: None, or a folder to put it in, among those with room for it and the folders in it.
   - Color: the presets and grey, a `#rrggbb` field, and hue, saturation and lightness sliders, each track drawn in the colors it gives.
   - Restoring a Claude Code chat from the archive: as every folder, resume it, or start a new one; and the same for every folder.
   - Tab and Shift+Tab move between fields; Up, Down and Tab pick a completion.
-- Delete a folder and its spaces go where the other folders' rules put them.
+- Delete a folder and its spaces go where the other folders' rules put them; the folders inside it move up into the one it sat in.
 - The folders live in the file [herdr-space-folders](https://github.com/jankeesvw/herdr-space-folders) uses, so folders made with that mod show up here; its path is under [Configuration](#configuration).
 
 </details>
@@ -165,7 +167,11 @@ A folder collects every space working in a directory its rules match; when sever
 | `/srv/sites` | that absolute path |
 | `vm-*` | also another machine whose name matches, with all its spaces |
 
-A space dragged into a folder by hand stays there, whatever the rules say. A folder without rules follows its start folder.
+A space dragged into a folder by hand stays there, whatever the rules say. A folder without rules follows its start folder. A folder inside another collects by its own rules only: the deepest rule wins whatever level its folder sits at.
+
+### Folders in folders
+
+A folder's `parent` in the folders file names the folder it sits in, three levels at most; New folder here, Edit folder… and dragging a head set it. A `parent` that names a folder no longer there, or a chain that loops back, puts the folder at the top. herdr-space-folders keeps the field but draws every folder at the top.
 
 ### Restoring chats
 
@@ -209,7 +215,7 @@ Switched off in the update dialog and on again from the command line. See Update
 
 | Path | Holds |
 | --- | --- |
-| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices and archived spaces; re-read every 15 seconds and on change, and a newer file on disk wins |
+| `~/.config/herdr-space-folders.json` | Folders, the folder each sits in, rules, colors, restore choices and archived spaces; re-read every 15 seconds and on change, and a newer file on disk wins |
 | `~/.config/herdr-app/` (or `$XDG_CONFIG_HOME/herdr-app`) | The deployed mods and layout, `keys.json`, `settings.json` |
 | `~/.local/state/herdr-mods/notifications.jsonl` (or `$XDG_STATE_HOME/herdr-mods`) | The notification log, one JSON line each. See Agents. |
 | `~/.cache/herdr-mods/<version>` (or `$XDG_CACHE_HOME/herdr-mods`) | Releases Update downloaded |

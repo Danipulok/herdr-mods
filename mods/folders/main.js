@@ -6,6 +6,8 @@
 // Folders (Herdr's own spaces mod, cloned): spaces dragged onto a folder's
 // header go in it, dropped on a space they join its folder, dropped below the
 // list they leave. A folder folds; right-click colors, edits or deletes it.
+// A folder can sit in another, three levels deep at most, drawn by the same
+// code one level further in.
 // A folder can start its new spaces in a folder, and collect the spaces
 // working in folders matching its rules. A folder on this computer collects
 // another machine too, with its header and spaces, when a rule matches the
@@ -49,8 +51,9 @@ const setShared = (name, value) => {
 };
 
 // A machine's folders live in a file in its home, so every screen showing its
-// spaces shows the same folders: { list: [{ id, name, folded }], of: { spaceId:
-// folderId }, archive, at }, with space ids as that machine knows them. While this runs,
+// spaces shows the same folders: { list: [{ id, name, folded, parent }], of: { spaceId:
+// folderId }, archive, at }, with space ids as that machine knows them; `parent` is
+// the folder one sits in, left out at the top. While this runs,
 // shared state holds them per machine ("" is this computer), so the sidebar, a
 // folder's menu and its edit dialog see a change at once.
 const FILE = "~/.config/herdr-space-folders.json";
@@ -59,6 +62,37 @@ const all = () => shared("space-folders") ?? {};
 const folders = (machine) => all()[key(machine)] ?? { list: [], of: {}, archive: [], colors: {} };
 const localId = (s) => (s.machine ? s.id.slice(s.machine.length + 1) : s.id);
 const URGENT = ["blocked", "done", "working"];
+
+// Folders in folders: three levels at most, so a 256px sidebar keeps room for the names,
+//  each one level in by a tile's width (the 18px a folder's spaces already sit in by).
+const DEPTH = 3, STEP = 18;
+const pad = (levels) => 8 + Math.min(levels, DEPTH) * STEP;
+const withParent = (x, parent) => {
+  const { parent: _, ...rest } = x;
+  return parent ? { ...rest, parent } : rest;
+};
+
+// Each folder's place: the folder it sits in (`up`, null at the top), how deep, what's in it. A parent
+//  that's gone, or a chain that loops back (written by hand, or by two screens at once), leaves it at the top.
+function tree(list) {
+  const byId = new Map(list.map((x) => [x.id, x])), up = new Map();
+  for (const f of list) {
+    const seen = new Set([f.id]);
+    let loops = false;
+    for (let at = byId.get(f.parent); at; at = byId.get(at.parent)) {
+      if (seen.has(at.id)) { loops = true; break; }
+      seen.add(at.id);
+    }
+    up.set(f.id, !loops && byId.has(f.parent) ? f.parent : null);
+  }
+  const depth = (id) => { let n = 0; for (let p = up.get(id); p; p = up.get(p)) n++; return n; };
+  const kids = (id) => list.filter((x) => up.get(x.id) === id);
+  const height = (id) => 1 + Math.max(0, ...kids(id).map((x) => height(x.id)));
+  const within = (id, top) => { for (let p = id; p; p = up.get(p)) if (p === top) return true; return false; };
+  // The folders `id` can go in: not itself nor one inside it, with room under the cap for the folders in it.
+  const homesFor = (id) => list.filter((x) => !within(x.id, id) && depth(x.id) + 1 + height(id) <= DEPTH);
+  return { up, depth, kids, homesFor };
+}
 
 async function readFolders(machine) {
   const r = await exec("sh", ["-c", `cat ${FILE} 2>/dev/null`], { on: machine });
@@ -384,7 +418,7 @@ function dialogParts(t) {
   // One of a few answers, the chosen one outlined; `pick` holds it until the dialog is saved.
   const choice = (key, label, options, value, pick) => v_flex().gap(6)
     .child(div().text_size(12).font_medium().text_color(t.muted).child(label))
-    .child(h_flex().gap(6).children(options.map(([option, text]) => h_flex().id(`${key}-${option ?? "inherit"}`).h(30).px(10).flex_none()
+    .child(h_flex().flex_wrap().gap(6).children(options.map(([option, text]) => h_flex().id(`${key}-${option ?? "inherit"}`).h(30).px(10).flex_none()
       .items_center().rounded(8).border_1().border_color(option === value ? t.accent : t.input).bg(option === value ? t.selected : t.raised)
       .text_size(12.5).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { pick(option); cx.notify(); }).child(text))));
@@ -417,7 +451,7 @@ function paintSpace(space, machine, color) {
 export default class Spaces extends View {
   init(_props, cx) {
     // As an overlay of the sidebar: a folder's menu, or the dialog editing one.
-    const { update, folderMenu, archivedMenu, archiveMenu, spaceMenu, editSpace, git = null, folder = null, edit, machine = null, fresh = false, overlay } = props() ?? {};
+    const { update, folderMenu, archivedMenu, archiveMenu, spaceMenu, editSpace, git = null, folder = null, edit, machine = null, fresh = false, parent = null, overlay } = props() ?? {};
     if (update) { this.update = { overlay }; return; }
     if (folderMenu) { this.folderMenu = { id: folderMenu, machine, overlay }; return; }
     if (archivedMenu) { this.archivedMenu = { id: archivedMenu, machine, overlay }; return; }
@@ -433,6 +467,7 @@ export default class Spaces extends View {
       this.match = InputState.new({ value: f.match ?? "", placeholder: "e.g. web, ~/code/client-*" });
       this.chosenMode = f.restore ?? null;
       this.chosenEvery = everyMode();
+      this.chosenParent = fresh ? parent : tree(folders(machine).list).up.get(edit) ?? null;
       this.colorState(f.color ?? null, theme().dim);
       // The rules follow the start folder until they're given rules of their own.
       this.mirror = !f.match || f.match === f.path;
@@ -844,18 +879,20 @@ export default class Spaces extends View {
     });
   }
 
-  // A new folder is only made when its dialog is saved; cancelled, nothing's left.
-  newFolder(machine) {
+  // A new folder is only made when its dialog is saved; cancelled, nothing's left. `parent`: the folder it goes in.
+  newFolder(machine, parent = null) {
     const id = `f${Date.now().toString(36)}`;
-    openOverlay({ mod: "folders", kind: "dialog", width: 460, props: { edit: id, machine, fresh: true } });
+    openOverlay({ mod: "folders", kind: "dialog", width: 460, props: { edit: id, machine, fresh: true, parent } });
   }
 
+  // A folder dragged onto another goes next to it, in the folder that one sits in, when there's room under the cap.
   reorder(machine, from, to) {
-    const f = folders(machine);
+    const f = folders(machine), shape = tree(f.list), parent = shape.up.get(to) ?? null;
     if (!f.list.some((x) => x.id === from) || !f.list.some((x) => x.id === to)) return;
+    if (parent && !shape.homesFor(from).some((x) => x.id === parent)) return;
     saveFolders(machine, (data) => {
       const list = [...data.list], i = list.findIndex((x) => x.id === from), j = list.findIndex((x) => x.id === to);
-      if (i >= 0 && j >= 0) list.splice(j, 0, ...list.splice(i, 1));
+      if (i >= 0 && j >= 0) list.splice(j, 0, withParent(list.splice(i, 1)[0], parent));
       return { ...data, list };
     });
   }
@@ -1065,10 +1102,13 @@ export default class Spaces extends View {
     const { id, machine, fresh, overlay } = this.editing;
     const name = this.name.value().trim(), path = this.path.value().trim() || null, match = this.match.value().trim() || null;
     const save = () => {
-      // A folder deleted while its dialog was open isn't made again; a new one is made now.
+      // A folder deleted while its dialog was open isn't made again; a new one is made now. A folder it can't go in
+      //  any more (deleted, or moved too deep meanwhile) leaves it where it was.
       saveFolders(machine, (f) => {
         const list = fresh && !f.list.some((x) => x.id === id) ? [...f.list, { id, name: NEW_FOLDER, folded: false }] : f.list;
-        return { ...f, list: list.map((x) => x.id === id ? { ...x, name: name || x.name, path, match, color: this.color, restore: this.chosenMode } : x) };
+        const shape = tree(list), fits = !this.chosenParent || shape.homesFor(id).some((x) => x.id === this.chosenParent);
+        const parent = fits ? this.chosenParent : shape.up.get(id) ?? null;
+        return { ...f, list: list.map((x) => x.id === id ? withParent({ ...x, name: name || x.name, path, match, color: this.color, restore: this.chosenMode }, parent) : x) };
       });
       this.saveRestore(machine, null);
       closeOverlay(overlay);
@@ -1163,46 +1203,55 @@ export default class Spaces extends View {
     });
   }
 
-  // A machine's folders, each with its spaces and the machines it takes in,
-  // then the spaces in none. A worktree goes where its checkout's space goes.
+  // A machine's folders, each with the folders in it, its spaces and the machines
+  // it takes in, then the spaces in none. A worktree goes where its checkout's space goes.
   // Every space goes in `seen` in this order, folded away (`hidden`) or not,
-  // for the keys that step through the list.
-  foldered(rows, machine, t, collapsed, { guests = [], nested = false, hidden = false, seen = [] } = {}) {
+  // for the keys that step through the list. `depth`: how many levels in a machine
+  // inside a folder starts.
+  foldered(rows, machine, t, collapsed, { guests = [], nested = false, hidden = false, seen = [], depth = 0 } = {}) {
     const draw = (r, away) => {
       seen.push({ id: r.w.id, shown: !away, folder: r.folder });
       return away ? [] : [collapsed ? this.compact(r, t) : this.row(r, t)];
     };
-    const f = folders(machine), { list } = f, ps = panes();
+    const f = folders(machine), { list } = f, ps = panes(), shape = tree(list);
     let parent = null;
     const placed = rows.map((r) => {
       if (!r.tree) parent = folderOf(r.w, f, ps);
-      return { ...r, folder: parent, nested };
+      return { ...r, folder: parent, nested, depth: parent ? depth + shape.depth(parent) : depth };
     });
+    // Everything a folder's head speaks for: its spaces, its machines' and those of the folders in it.
+    const members = (x) => [
+      ...placed.filter((r) => r.folder === x.id),
+      ...guests.filter((g) => g.folder === x.id).flatMap((g) => g.rows),
+      ...shape.kids(x.id).flatMap(members),
+    ];
+    // A folder's head, then the folders in it, drawn the same way one level in, its spaces, its machines and its archive.
+    //  `away`: a folder it sits in is folded, so not even the head shows.
+    const branch = (x, away) => {
+      const level = depth + shape.depth(x.id), shut = away || x.folded;
+      return [
+        ...(away ? [] : [this.folderHead(x, list.indexOf(x), machine, members(x), t, collapsed, level)]),
+        ...shape.kids(x.id).flatMap((k) => branch(k, shut)),
+        ...placed.filter((r) => r.folder === x.id).flatMap((r) => draw(r, shut)),
+        ...guests.filter((g) => g.folder === x.id).flatMap((g) => this.machineSection(g.m, g.rows, t, collapsed, { nested: true, hidden: shut, seen, depth: level })),
+        ...(shut || collapsed ? [] : this.archived(machine, x.id, list, t, nested, level)),
+      ];
+    };
     return [
-      ...list.flatMap((f, n) => {
-        const inside = placed.filter((r) => r.folder === f.id);
-        const visitors = guests.filter((g) => g.folder === f.id);
-        const counted = [...inside, ...visitors.flatMap((g) => g.rows)];
-        const away = hidden || f.folded;
-        return [
-          ...(hidden ? [] : [this.folderHead(f, n, machine, counted, t, collapsed)]),
-          ...inside.flatMap((r) => draw(r, away)),
-          ...visitors.flatMap((g) => this.machineSection(g.m, g.rows, t, collapsed, { nested: true, hidden: away, seen })),
-          ...(away || collapsed ? [] : this.archived(machine, f.id, list, t, nested)),
-        ];
-      }),
+      ...list.filter((x) => !shape.up.get(x.id)).flatMap((x) => branch(x, hidden)),
       ...placed.filter((r) => !r.folder).flatMap((r) => draw(r, hidden)),
-      ...(hidden || collapsed ? [] : this.archived(machine, null, list, t, nested)),
+      ...(hidden || collapsed ? [] : this.archived(machine, null, list, t, nested, depth)),
     ];
   }
 
-  folderHead(f, n, machine, inside, t, collapsed) {
+  // `level`: how many folders it sits in, each moving it a step in.
+  folderHead(f, n, machine, inside, t, collapsed, level = 0) {
     const status = URGENT.find((s) => inside.some((r) => r.w.status === s));
     const target = this.pressed !== null && this.overFolder === f.id;
     // A folder dragged over this one: a line where it would go, as for spaces.
     const moving = this.moving, aimed = moving && moving.id !== f.id && this.overMove === f.id;
     // As tall as a space's row, with an 18px tile where a space has its avatar.
-    const head = h_flex().relative().id(`folder-${f.id}`).h(30).flex_none().px(collapsed ? 2 : 8).gap(9).items_center().rounded(8)
+    const head = h_flex().relative().id(`folder-${f.id}`).h(30).flex_none().pl(collapsed ? 2 : pad(level)).pr(collapsed ? 2 : 8).gap(9).items_center().rounded(8)
       .text_color(t.foreground).cursor_pointer()
       .when(target, (el) => el.bg(t.selected).border_1().border_color(t.accent))
       .when(!target, (el) => el.hover((s) => s.bg(t.hover)))
@@ -1222,7 +1271,7 @@ export default class Spaces extends View {
         cx.notify();
       })
       .on_click(() => this.toggleFolder(machine, f.id))
-      .on_mouse_down("right", () => openOverlay({ mod: "folders", kind: "popup", width: 210, height: 160, props: { folderMenu: f.id, machine } }));
+      .on_mouse_down("right", () => openOverlay({ mod: "folders", kind: "popup", width: 210, height: 190, props: { folderMenu: f.id, machine } }));
     // Built like a space's avatar: a filled 18px tile in the folder's color, its mark in white.
     const tile = h_flex().size(18).flex_none().rounded(5).items_center().justify_center().bg(f.color ? (MARK[f.color] ?? f.color) : t.dim)
       .child(svg("mods/workspace-chrome/folder.svg").size(13).text_color("#ffffff"));
@@ -1243,18 +1292,20 @@ export default class Spaces extends View {
     const { id, machine, overlay } = this.folderMenu;
     const item = (key, label, action) => menuItem(t, overlay, key, label, action);
     const current = folders(machine).list.find((x) => x.id === id)?.color ?? null;
+    const shape = tree(folders(machine).list), deeper = shape.depth(id) + 1 < DEPTH;
     const swatch = (color) => div().id(`folder-color-${color ?? "grey"}`).size(20).flex_none().rounded(10).cursor_pointer()
       .bg(color ? MARK[color] : t.dim).border_2().border_color(color === current ? t.foreground : t.popover)
       .hover((s) => s.border_color(t.muted)).on_click(() => { this.paint(machine, id, color); closeOverlay(overlay); });
     return v_flex().id("folder-menu").size_full().p(5).gap(1).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .child(h_flex().px(8).pt(6).pb(8).gap(6).items_center().children([null, ...Object.keys(MARK)].map(swatch)))
       .child(item("folder-space", "New space here", () => sidebarJob({ do: "new", machine, id })))
+      .when(deeper, (el) => el.child(item("folder-folder", "New folder here", () => this.newFolder(machine, id))))
       .child(item("folder-edit", "Edit folder…", () => openOverlay({ mod: "folders", kind: "dialog", width: 460, props: { edit: id, machine } })))
       .child(item("folder-delete", "Delete folder", () => {
-        // Its archived spaces stay, in no folder.
+        // Its archived spaces stay, in no folder; the folders in it move up into the one it sat in.
         saveFolders(machine, (f) => ({
           ...f,
-          list: f.list.filter((x) => x.id !== id),
+          list: f.list.filter((x) => x.id !== id).map((x) => (x.parent === id ? withParent(x, tree(f.list).up.get(id)) : x)),
           of: Object.fromEntries(Object.entries(f.of).filter(([, v]) => v !== id)),
           archive: (f.archive ?? []).map((e) => e.folder === id ? { ...e, folder: null } : e),
         }));
@@ -1363,8 +1414,10 @@ export default class Spaces extends View {
   }
 
   editView(t) {
-    const { machine, overlay } = this.editing;
+    const { id, machine, overlay } = this.editing;
     const { button, field, choice } = dialogParts(t);
+    // The folders it can go in, at most three deep with the ones in it.
+    const homes = tree(folders(machine).list).homesFor(id);
     return v_flex().id("folder-edit").w_full().p(20).gap(16).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => this.editKey(e, cx))
       .child(div().text_size(15).font_semibold().child("Edit folder"))
@@ -1375,6 +1428,8 @@ export default class Spaces extends View {
       .child(field("Collect spaces from", this.match,
         "Spaces working in these folders join this one. Comma-separated: a folder name like web, or a path like ~/code/client-*."))
       .when(this.hintFor === "match" && this.hints.length > 0, (el) => el.child(this.hintList("match", t)))
+      .when(homes.length > 0, (el) => el.child(choice("folder-parent", "Inside folder", [[null, "None"], ...homes.map((x) => [x.id, x.name])],
+        this.chosenParent, (parent) => { this.chosenParent = parent; })))
       .child(this.colorPart(t, { fill: t.dim, label: "Grey", mark: null }, true))
       .children(this.restoreChoices(choice, "As every folder"))
       .when(Boolean(this.problem), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(this.problem)))
@@ -1425,9 +1480,9 @@ export default class Spaces extends View {
   }
 
   // A machine's header and, unless it's folded, its folders and spaces. In a
-  // folder on this computer (`nested`) the header is indented like the
-  // folder's spaces, and so are the machine's spaces.
-  machineSection(m, mine, t, collapsed, { nested = false, guests = [], hidden = false, seen = [] } = {}) {
+  // folder on this computer (`nested`, `depth` levels in) the header is indented
+  // like the folder's spaces, and so are the machine's spaces.
+  machineSection(m, mine, t, collapsed, { nested = false, guests = [], hidden = false, seen = [], depth = 0 } = {}) {
     const machine = this.machines.find(k => k.name === m);
     const connected = !m || machine?.state === "connected";
     const folded = this.folded.has(m);
@@ -1436,7 +1491,7 @@ export default class Spaces extends View {
     const tool = (id, label, icon, action) => div().id(id).size(20).flex_none().flex().items_center().justify_center().rounded(4)
       .role("button").accessibility_label(label).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); action(); }).child(svg(`mods/workspace-chrome/${icon}.svg`).size(12));
-    const head = h_flex().id(`machine-${m ?? "local"}`).when(!first, el => el.pt(8)).h(first ? 22 : 30).flex_none().pl(collapsed ? 2 : nested ? 26 : 8).pr(collapsed ? 2 : 8).gap(4).items_center()
+    const head = h_flex().id(`machine-${m ?? "local"}`).when(!first, el => el.pt(8)).h(first ? 22 : 30).flex_none().pl(collapsed ? 2 : nested ? pad(depth + 1) : 8).pr(collapsed ? 2 : 8).gap(4).items_center()
       .text_size(11).font_medium().text_color(t.dim)
       .on_click((_e, cx) => {
         folded ? this.folded.delete(m) : this.folded.add(m);
@@ -1450,11 +1505,11 @@ export default class Spaces extends View {
         .when(connected, el => el.child(tool(`machine-add-${m ?? "local"}`, "New space here", "plus", () => newSpaceIn(m, null))))
         .child(div().size(6).rounded_full().flex_none().bg(connected ? t.ansi2 : t.dim))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(12).flex_none()));
-    const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(30).flex_none().pl(nested ? 26 : 8).pr(8).gap(8).items_center().rounded(8)
+    const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(30).flex_none().pl(nested ? pad(depth + 1) : 8).pr(8).gap(8).items_center().rounded(8)
       .text_size(13).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_click(() => newSpaceIn(m, null))
       .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
-    const body = mine.length || guests.length ? this.foldered(mine, m, t, collapsed, { guests, nested, hidden: hidden || folded, seen })
+    const body = mine.length || guests.length ? this.foldered(mine, m, t, collapsed, { guests, nested, hidden: hidden || folded, seen, depth })
       : [this.machineLoading(m) ? this.loadingRow(m, t, collapsed) : empty];
     return hidden ? [] : [head, ...(folded ? [] : body)];
   }
@@ -1507,7 +1562,7 @@ export default class Spaces extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); pull(w); }).child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree, folder, nested, kids = 0 }, t) {
+  row({ w, i, g, tree, folder, nested, depth = 0, kids = 0 }, t) {
     const on = w.active;
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
@@ -1517,7 +1572,7 @@ export default class Spaces extends View {
     const folded = kids > 0 && this.foldedRepos.has(g.repo);
     const stop = (_e, cx) => cx.stop_propagation();
     const toggle = (_e, cx) => { cx.stop_propagation(); this.toggleRepo(g.repo, cx); };
-    const indent = folder || nested ? 26 : 8;
+    const indent = folder || nested ? pad(depth + 1) : 8;
     // The tree lines run from the center of the checkout's 18px avatar.
     const line = indent + 8.25;
     return v_flex()
@@ -1605,13 +1660,13 @@ export default class Spaces extends View {
   }
 
   // A folder's archived spaces (folder null: those in none, or in a folder since
-  // deleted), newest first, behind one row at the folder's end.
-  archived(machine, folder, list, t, nested) {
+  // deleted), newest first, behind one row at the folder's end, `level` folders in.
+  archived(machine, folder, list, t, nested, level = 0) {
     const ids = new Set(list.map((x) => x.id));
     const mine = (folders(machine).archive ?? []).filter((e) => (ids.has(e.folder) ? e.folder : null) === folder).reverse();
     if (!mine.length) return [];
     const at = `${machine ?? ""}/${folder ?? ""}`, open = this.openArchives.has(at);
-    const indent = folder || nested ? 26 : 8;
+    const indent = folder || nested ? pad(level + 1) : 8;
     const head = h_flex().id(`archive-${at}`).h(30).flex_none().pl(indent).pr(8).gap(8).items_center().rounded(8)
       .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .role("button").accessibility_label(open ? "Hide archived spaces" : "Show archived spaces")
