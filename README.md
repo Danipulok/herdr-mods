@@ -59,6 +59,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
   - Start new spaces in: the directory its `+` and New space here open a space in, with Choose… and path completion. A path that is not a directory shows an error.
   - Collect spaces from: comma-separated rules, explained with examples under [Configuration](#configuration). It follows the start folder until you edit it.
   - Color: the presets and grey, a `#rrggbb` field, and hue, saturation and lightness sliders, each track drawn in the colors it gives.
+  - Environment file: a file of `KEY=value` lines, such as `ANTHROPIC_API_KEY`, read before the Claude Code chats Restore starts in this folder and the shell of a new space its `+` opens. See Environment files under [Configuration](#configuration).
   - Restoring a Claude Code chat from the archive: as every folder, resume it, or start a new one; and the same for every folder.
   - Tab and Shift+Tab move between fields; Up, Down and Tab pick a completion.
 - Delete a folder and its spaces go where the other folders' rules put them.
@@ -95,6 +96,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - A folder ends with an `Archive N` row. Open, it lists the archived spaces newest first with their age (`5h`, `3d`). Archiving or restoring a space folds it.
 - Hover an archived row for its restore button, Shift-click it to restore the other way; right-click it for both restores and Delete.
 - Restore checks each directory still exists, opens the space and its tabs, and where a session was recorded runs `claude --resume <session>`, or a new `claude` in the folder the tab was in. Which one is set per space, per folder or for every folder, as [Configuration](#configuration) shows. Sessions come from ccgram, see [Requirements](#requirements).
+- A chat started with another Claude config folder, such as an alias `claudes='CLAUDE_CONFIG_DIR="$HOME/.claude-s" claude'`, is resumed, or started anew, in that same folder, so it stays on that account. See Claude config folders under [Configuration](#configuration).
 
 </details>
 
@@ -182,6 +184,29 @@ A restored tab that had a Claude Code session either resumes it (`claude --resum
 
 Shift-click a restore button, or pick from an archived space's right-click menu, to restore the other way once.
 
+### Environment files
+
+A folder can give its agents an environment of their own, such as another API key, from a file named in Edit folder… under Environment file:
+
+```sh
+# ~/.config/herdr-mods/acme.env
+ANTHROPIC_API_KEY=sk-ant-...
+CLAUDE_CONFIG_DIR=$HOME/.claude-c
+```
+
+Its lines are read by `sh` with `set -a`, so each one is exported, and `$HOME` and quotes work as in a shell. The file is read before each Claude Code chat Restore starts in the folder, and before the first shell of a space its `+`, New space here or `alt-shift-s` opens (`sh -c '. <file>; exec "$SHELL" -l'`); tabs Herdr opens later on its own do not read it. Only the path is saved in the folders file, never the values, since that file is plain JSON other mods read and write. A file that is missing or unreadable stops the restore or the new space with an error toast.
+
+### Claude config folders
+
+Claude Code keeps its sessions in its config folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` names another, and `claude --resume` finds a session only in the folder it was made in. Aliases that pick an account set that variable:
+
+```sh
+alias claudes='CLAUDE_CONFIG_DIR="$HOME/.claude-s" claude'
+alias claudec='CLAUDE_CONFIG_DIR="$HOME/.claude-c" claude'
+```
+
+Archive reads the config folder from the session's transcript path (`~/.claude-s/projects/…`) and records it with the tab (`config`) when it is not `~/.claude`. Restore then runs `env CLAUDE_CONFIG_DIR=<folder> claude --resume <session>`, or `env CLAUDE_CONFIG_DIR=<folder> claude` for a new chat. Herdr starts the command itself, not through your shell, so the alias is not needed there and need not exist on the machine. Spaces archived before this keep starting a plain `claude`.
+
 ### Keys
 
 The layout's keys sit in the `layout:my-t3` section of the app's `keys.json` (path under [Files](#files)); the table under Keys lists them. The mods' commands are `folders.next`, `folders.prev`, `folders.archive` and `folders.new`. To add a key of your own:
@@ -214,6 +239,7 @@ Switched off in the update dialog and on again from the command line. See Update
 | `~/.local/state/herdr-mods/notifications.jsonl` (or `$XDG_STATE_HOME/herdr-mods`) | The notification log, one JSON line each. See Agents. |
 | `~/.cache/herdr-mods/<version>` (or `$XDG_CACHE_HOME/herdr-mods`) | Releases Update downloaded |
 | `~/.ccgram/session_map.json` | ccgram's Claude Code sessions, read when a space is archived |
+| A folder's environment file, wherever Edit folder names it | `KEY=value` lines its restored chats and new spaces read first. See Environment files. |
 <!-- --8<-- [end:configuration] -->
 
 <!-- --8<-- [start:install] -->
