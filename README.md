@@ -80,7 +80,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - Right-click a space: color swatches with an automatic one, Edit space… (name, a pinned folder, empty to follow its terminals, its color with the same editor as Edit folder, and how its Claude Code chat restores), Git pull, New worktree, Open worktree, Remove worktree (linked ones), Archive, Close.
 - A space made from the front one (keys, palette) lands right under it in the same folder; one made from a folder's `+` joins that folder. Closing the front space selects the one above it.
 - Spaces of another machine get their own header, or sit inside the first folder whose rules match. The header folds on a click, carries New folder here and New space here while the machine is connected, and shows its state (`asleep`) while it is not.
-- Every agent's terminal gets the label `herdr.folder=<folder name>` (`hc label`), kept in step with its space's folder, so a tool reading Herdr labels, such as a Telegram bridge naming its topics, can group agents by folder.
+- Every agent's terminal gets the label `herdr.folder=<folder name>` (`hc label`), kept in step with its space's folder, so a tool reading Herdr labels, such as a Telegram bridge naming its topics, can group agents by folder; the agents list's Grouped by folder reads it too.
 - Narrower than 160px, the list draws a compact rail of avatars.
 
 </details>
@@ -107,7 +107,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 
 - Sections by priority: Needs you, Done, Working, Background, Idle, each with its count. Idle starts folded.
 - Background holds idle and done agents that still run a shell, a monitor or a workflow, so a finished turn with work left behind it goes straight there.
-- The sort button switches to grouping by space.
+- The sort button switches to grouping by space or by folder. By folder, each folder of the Spaces list gets a section in that list's order, from the `herdr.folder` label each agent's terminal carries (see Spaces), and agents in no folder end the list under No folder.
 - Each row: what the agent is on (its tab name, a telling title, else the program), its space when the section does not say it, the machine for a remote agent, the time in its state, and a state mark: a spinner, a `!` badge, a dot or a ring.
 - For a Claude Code agent the list reads its footer every 5 seconds and shows what still runs behind it (`1 shell, 2 monitors`) and each running workflow with its steps done (`review-round 2/5`).
 - Sub-agents sit under their parent with tree lines; the parent's fold arrow hides them and shows their count. A parent reads blocked if any sub-agent is.
