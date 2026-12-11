@@ -95,6 +95,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - A folder ends with an `Archive N` row. Open, it lists the archived spaces newest first with their age (`5h`, `3d`). Archiving or restoring a space folds it.
 - Hover an archived row for its restore button, Shift-click it to restore the other way; right-click it for both restores and Delete.
 - Restore checks each directory still exists, opens the space and its tabs, and where a session was recorded runs `claude --resume <session>`, or a new `claude` in the folder the tab was in. Which one is set per space, per folder or for every folder, as [Configuration](#configuration) shows. Sessions come from ccgram, see [Requirements](#requirements).
+- A chat started with another Claude config folder, such as an alias `claudes='CLAUDE_CONFIG_DIR="$HOME/.claude-s" claude'`, is resumed, or started anew, in that same folder, so it stays on that account. See Claude config folders under [Configuration](#configuration).
 
 </details>
 
@@ -181,6 +182,17 @@ A restored tab that had a Claude Code session either resumes it (`claude --resum
 | Every folder | Either dialog, or the right-click menu of any `Archive` row; resume unless set |
 
 Shift-click a restore button, or pick from an archived space's right-click menu, to restore the other way once.
+
+### Claude config folders
+
+Claude Code keeps its sessions in its config folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` names another, and `claude --resume` finds a session only in the folder it was made in. Aliases that pick an account set that variable:
+
+```sh
+alias claudes='CLAUDE_CONFIG_DIR="$HOME/.claude-s" claude'
+alias claudec='CLAUDE_CONFIG_DIR="$HOME/.claude-c" claude'
+```
+
+Archive reads the config folder from the session's transcript path (`~/.claude-s/projects/…`) and records it with the tab (`config`) when it is not `~/.claude`. Restore then runs `env CLAUDE_CONFIG_DIR=<folder> claude --resume <session>`, or `env CLAUDE_CONFIG_DIR=<folder> claude` for a new chat. Herdr starts the command itself, not through your shell, so the alias is not needed there and need not exist on the machine. Spaces archived before this keep starting a plain `claude`.
 
 ### Keys
 
