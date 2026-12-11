@@ -88,6 +88,25 @@ async function startFolder(machine, id) {
   return id || machine ? expand(machine, "~") : null;
 }
 
+// A folder's environment file (`env` on its `list` entry), a path on its machine that the Claude Code chats Restore starts
+//  and the first shell of a space New space here opens read first, for an API key or a CLAUDE_CONFIG_DIR. Only the path is
+//  kept: the folders file is plain JSON that other mods read and write, no place for a key. Its `KEY=value` lines are
+//  sourced by `sh` with `set -a`, so each is exported. Null without one, false when it can't be read.
+async function envFile(machine, id) {
+  const file = id && folders(machine).list.find((x) => x.id === id)?.env;
+  if (!file) return null;
+
+  const full = await expand(machine, file).catch(() => null);
+  if (await isFile(machine, full)) return full;
+  notify({ title: "Can't read the environment file", body: `${file} is not a readable file. Fix it in Edit folder.`, level: "error" });
+  return false;
+}
+
+// `argv` run with the environment file read first; with no `argv`, the person's login shell.
+const withEnv = (file, argv = null) => (!file ? argv
+  : argv ? ["sh", "-c", 'set -a && . "$1" && set +a && shift && exec "$@"', "sh", file, ...argv]
+  : ["sh", "-c", 'set -a && . "$1" && set +a && exec "${SHELL:-/bin/sh}" -l', "sh", file]);
+
 // Herdr names no id back, so the sidebar gives the first space that appears on that machine its place (see adopt).
 async function newSpaceIn(machine, id) {
   const folder = await startFolder(machine, id);
@@ -95,8 +114,11 @@ async function newSpaceIn(machine, id) {
     notify({ title: "Can't make a space there", body: `${folder} is not a folder. Fix it in Edit folder.`, level: "error" });
     return;
   }
+  const env = await envFile(machine, id);
+  if (env === false) return;
+
   setShared("space-folders.new", { machine, id, before: spaces().map((s) => s.id), until: Date.now() + 60000 });
-  run("space.new", { machine: machine ?? "", ...(folder ? { folder } : {}) });
+  run("space.new", { machine: machine ?? "", ...(folder ? { folder } : {}), ...(env ? { argv: withEnv(env) } : {}) });
 }
 
 // Archived spaces stay in their folder's file: { id, name, label, folder, at, tabs:
@@ -163,6 +185,13 @@ async function archive(s, folder) {
   run("space.close", { id: s.id, confirmed: true });
 }
 
+// A file there that can be read, as an environment file must be.
+async function isFile(machine, file) {
+  if (!file) return false;
+  const r = await exec("test", ["-f", file, "-a", "-r", file], { on: machine }).catch(() => null);
+  return r?.code === 0;
+}
+
 async function isFolder(machine, folder) {
   if (!folder || /[*?[]/.test(folder)) return false;
   const r = await exec("test", ["-d", folder], { on: machine }).catch(() => null);
@@ -177,7 +206,8 @@ async function pull(s) {
 }
 
 // Back in its folder, each tab in its folder and its agent resumed, or started
-// anew (`mode` "new"). A folder that's gone (a removed worktree) stops it, and the entry stays.
+// anew (`mode` "new"), after the folder's environment file. A folder that's gone (a removed worktree), or an environment
+// file that can't be read, stops it, and the entry stays.
 async function restore(machine, entry, mode) {
   const fresh = (c) => mode === "new" && Boolean(c.session);
   const startIn = (c) => (fresh(c) ? c.live ?? c.cwd : c.cwd);
@@ -189,9 +219,12 @@ async function restore(machine, entry, mode) {
     }
   }
 
+  const env = await envFile(machine, entry.folder);
+  if (env === false) return false;
+
   // `run` names no result, so the entry leaves the archive, and the other tabs open, only once its space shows up
   //  (see adopt): a `space.new` that fails (`cannot start a terminal`) keeps it, and opens no tab in another space.
-  const start = (c) => ({ ...(startIn(c) ? { folder: startIn(c) } : {}), ...(c.session ? { argv: claudeArgv(c, fresh(c)) } : {}) });
+  const start = (c) => ({ ...(startIn(c) ? { folder: startIn(c) } : {}), ...(c.session ? { argv: withEnv(env, claudeArgv(c, fresh(c))) } : {}) });
   const [first, ...rest] = entry.tabs;
   const tabs = rest.map((c) => ({ ...(c.name ? { name: c.name } : {}), ...start(c) }));
   setShared("space-folders.new", { machine, id: entry.folder, before: spaces().map((s) => s.id), until: Date.now() + 60000, restored: entry.id, tabs });
@@ -376,7 +409,7 @@ export function tone(t, status) {
 
 const NEW_FOLDER = "New folder";
 // The edit dialog's fields, in the order Tab walks them.
-const FIELDS = ["name", "path", "match"];
+const FIELDS = ["name", "path", "match", "env"];
 
 // A path's last folder name: "~/Projects/herdr/" gives "herdr"; "~" or "/" give "".
 const lastPart = (p) => {
@@ -446,6 +479,7 @@ export default class Spaces extends View {
       this.name = InputState.new({ value: f.name ?? "" });
       this.path = InputState.new({ value: f.path ?? "", placeholder: "e.g. ~/Documents/github.com/owner/repo" });
       this.match = InputState.new({ value: f.match ?? "", placeholder: "e.g. web, ~/code/client-*" });
+      this.env = InputState.new({ value: f.env ?? "", placeholder: "e.g. ~/.config/herdr-mods/acme.env" });
       this.chosenMode = f.restore ?? null;
       this.chosenEvery = everyMode();
       this.colorState(f.color ?? null, theme().dim);
@@ -1075,28 +1109,31 @@ export default class Spaces extends View {
         .child(button("space-save", "Save", true, (_e, cx) => this.saveSpace(cx))));
   }
 
-  // A start folder is one folder that is there: `space.new` starts no terminal anywhere else.
+  // A start folder is one folder that is there: `space.new` starts no terminal anywhere else. An environment file is a file.
   saveFolder(cx) {
     const { id, machine, fresh, overlay } = this.editing;
     const name = this.name.value().trim(), path = this.path.value().trim() || null, match = this.match.value().trim() || null;
+    const env = this.env.value().trim() || null;
     const save = () => {
       // A folder deleted while its dialog was open isn't made again; a new one is made now.
       saveFolders(machine, (f) => {
         const list = fresh && !f.list.some((x) => x.id === id) ? [...f.list, { id, name: NEW_FOLDER, folded: false }] : f.list;
-        return { ...f, list: list.map((x) => x.id === id ? { ...x, name: name || x.name, path, match, color: this.color, restore: this.chosenMode } : x) };
+        return { ...f, list: list.map((x) => x.id === id ? { ...x, name: name || x.name, path, match, env, color: this.color, restore: this.chosenMode } : x) };
       });
       this.saveRestore(machine, null);
       closeOverlay(overlay);
     };
-    if (!path) return save();
-    if (/[*?[]/.test(path)) {
+    if (!path && !env) return save();
+    if (path && /[*?[]/.test(path)) {
       this.problem = "Start new spaces in takes one folder, not a pattern: patterns go in Collect spaces from.";
       cx.notify();
       return;
     }
     cx.spawn(async (cx) => {
-      if (await isFolder(machine, await expand(machine, path).catch(() => null))) return save();
-      this.problem = `${path} is not a folder${machine ? ` on ${machine}` : ""}.`;
+      const on = machine ? ` on ${machine}` : "";
+      if (path && !(await isFolder(machine, await expand(machine, path).catch(() => null)))) this.problem = `${path} is not a folder${on}.`;
+      else if (env && !(await isFile(machine, await expand(machine, env).catch(() => null)))) this.problem = `${env} is not a readable file${on}.`;
+      else return save();
       cx.notify();
     });
   }
@@ -1390,6 +1427,9 @@ export default class Spaces extends View {
       .child(field("Collect spaces from", this.match,
         "Spaces working in these folders join this one. Comma-separated: a folder name like web, or a path like ~/code/client-*."))
       .when(this.hintFor === "match" && this.hints.length > 0, (el) => el.child(this.hintList("match", t)))
+      .child(field("Environment file", this.env,
+        "Restored Claude Code chats and the first shell of a new space here read its KEY=value lines first, such as ANTHROPIC_API_KEY. Only the path is saved."))
+      .when(this.hintFor === "env" && this.hints.length > 0, (el) => el.child(this.hintList("env", t)))
       .child(this.colorPart(t, { fill: t.dim, label: "Grey", mark: null }, true))
       .children(this.restoreChoices(choice, "As every folder"))
       .when(Boolean(this.problem), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(this.problem)))
