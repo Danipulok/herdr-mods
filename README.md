@@ -37,6 +37,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - **Fewer false finish alerts**: the toast and sound come only once an agent stayed done with nothing running behind it, and every notification, even one gone in seconds, stays in a log file. See Agents.
 - **Agents on other machines**: their spaces get a header of their own, or join the local folder whose rules match them. See Spaces.
 - **Chat bridges that group by project**: each agent terminal carries its folder's name as a Herdr label, for a bridge naming its topics. See Spaces.
+- **Agents that start themselves**: a folder can name an agent, such as `claude` or a local model's agent on [Bionic](https://lmstudio.ai) (LM Studio), started from its menu, when you first open the folder, or when Herdr starts, one at a time and never twice. See Folders.
 - **Staying up to date**: a toast says when a release is out, and one button installs it. See Updates.
 <!-- --8<-- [end:use-cases] -->
 
@@ -53,13 +54,14 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - A folder head shows a colored tile, the name, a `+` for a new space in it, the count of its spaces and a fold arrow. Click the head to fold it.
 - Folded, the head still shows the most urgent agent state of its spaces (a spinner or a dot).
 - Drag a head to reorder folders.
-- Right-click a head: color swatches, New space here, Edit folder…, Delete folder.
+- Right-click a head: color swatches, New space here, Start agent (or Stop agent while it runs), Edit folder…, Delete folder.
 - Edit folder:
   - Name.
   - Start new spaces in: the directory its `+` and New space here open a space in, with Choose… and path completion. A path that is not a directory shows an error.
   - Collect spaces from: comma-separated rules, explained with examples under [Configuration](#configuration). It follows the start folder until you edit it.
   - Color: the presets and grey, a `#rrggbb` field, and hue, saturation and lightness sliders, each track drawn in the colors it gives.
   - Restoring a Claude Code chat from the archive: as every folder, resume it, or start a new one; and the same for every folder.
+  - Agent, Local model and Start the agent by itself, explained under [Configuration](#configuration).
   - Tab and Shift+Tab move between fields; Up, Down and Tab pick a completion.
 - Delete a folder and its spaces go where the other folders' rules put them.
 - The folders live in the file [herdr-space-folders](https://github.com/jankeesvw/herdr-space-folders) uses, so folders made with that mod show up here; its path is under [Configuration](#configuration).
@@ -182,6 +184,18 @@ A restored tab that had a Claude Code session either resumes it (`claude --resum
 
 Shift-click a restore button, or pick from an archived space's right-click menu, to restore the other way once.
 
+### Folder agents
+
+A folder can name one agent, set in Edit folder…:
+
+| Field | Does |
+| --- | --- |
+| Agent | The command, run in your login shell (`$SHELL -ic`), so aliases and `KEY=value` in front work: `claude`, `claudes`, `OPENAI_BASE_URL=http://localhost:1234/v1 codex` |
+| Local model | Optional: the key of a model in [Bionic](https://lmstudio.ai) (LM Studio), as `lms ls` lists it. Before the agent starts, its server is started (`lms server start`) and the model loaded unless it already is, with a 30-minute idle unload (`lms load <model> --ttl 1800`) |
+| Start the agent by itself | Never (the default: only Start agent in the folder's right-click menu), When I open the folder (the first time one of its spaces comes in front after Herdr starts), or When Herdr starts (this computer's folders) |
+
+The agent opens in a new tab of one of the folder's spaces, the front one if it is one, else in a new space of the folder, in its start folder. Its terminal gets the label `herdr.agent=<folder id>`: an agent already running is never started again, and Stop agent in the menu ends it. Agents that start by themselves go one at a time, 3 seconds apart, so a launch does not load every model at once; one you stopped is not started again until Herdr starts next. A local model needs Bionic's `lms` (on the `PATH`, or in `~/.lmstudio/bin`); point the agent at its server (`http://localhost:1234` by default) yourself.
+
 ### Keys
 
 The layout's keys sit in the `layout:my-t3` section of the app's `keys.json` (path under [Files](#files)); the table under Keys lists them. The mods' commands are `folders.next`, `folders.prev`, `folders.archive` and `folders.new`. To add a key of your own:
@@ -209,7 +223,7 @@ Switched off in the update dialog and on again from the command line. See Update
 
 | Path | Holds |
 | --- | --- |
-| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices and archived spaces; re-read every 15 seconds and on change, and a newer file on disk wins |
+| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices, folder agents and archived spaces; re-read every 15 seconds and on change, and a newer file on disk wins |
 | `~/.config/herdr-app/` (or `$XDG_CONFIG_HOME/herdr-app`) | The deployed mods and layout, `keys.json`, `settings.json` |
 | `~/.local/state/herdr-mods/notifications.jsonl` (or `$XDG_STATE_HOME/herdr-mods`) | The notification log, one JSON line each. See Agents. |
 | `~/.cache/herdr-mods/<version>` (or `$XDG_CACHE_HOME/herdr-mods`) | Releases Update downloaded |

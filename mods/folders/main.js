@@ -10,6 +10,7 @@
 // working in folders matching its rules. A folder on this computer collects
 // another machine too, with its header and spaces, when a rule matches the
 // machine's name or the folder one of its spaces works in.
+// A folder can name an agent, started from its menu or by itself (see startAgent).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
@@ -40,6 +41,7 @@ const readingOnce = (work) => {
 const spaces = () => once("spaces", herdr.spaces);
 const agents = () => once("agents", herdr.agents);
 const panes = () => once("panes", herdr.panes);
+const terminals = () => once("terminals", herdr.terminals);
 const machines = () => once("machines", herdr.machines);
 const layout = () => once("layout", herdr.layout);
 const shared = (name) => once(`shared ${name}`, () => herdr.shared(name));
@@ -49,7 +51,7 @@ const setShared = (name, value) => {
 };
 
 // A machine's folders live in a file in its home, so every screen showing its
-// spaces shows the same folders: { list: [{ id, name, folded }], of: { spaceId:
+// spaces shows the same folders: { list: [{ id, name, folded, agent }], of: { spaceId:
 // folderId }, archive, at }, with space ids as that machine knows them. While this runs,
 // shared state holds them per machine ("" is this computer), so the sidebar, a
 // folder's menu and its edit dialog see a change at once.
@@ -89,14 +91,65 @@ async function startFolder(machine, id) {
 }
 
 // Herdr names no id back, so the sidebar gives the first space that appears on that machine its place (see adopt).
-async function newSpaceIn(machine, id) {
+//  `start` adds to `space.new`: a folder's agent passes its `argv` and `tab` name.
+async function newSpaceIn(machine, id, start = {}) {
   const folder = await startFolder(machine, id);
   if (folder && !(await isFolder(machine, folder))) {
     notify({ title: "Can't make a space there", body: `${folder} is not a folder. Fix it in Edit folder.`, level: "error" });
     return;
   }
   setShared("space-folders.new", { machine, id, before: spaces().map((s) => s.id), until: Date.now() + 60000 });
-  run("space.new", { machine: machine ?? "", ...(folder ? { folder } : {}) });
+  run("space.new", { machine: machine ?? "", ...(folder ? { folder } : {}), ...start });
+}
+
+// A folder's agent ({ command, model, start } on its `list` entry) runs in a tab of its own, labelled
+//  `herdr.agent=<folder id>`, so the sidebar finds it again after a reload and never starts it twice.
+//  `command` runs in the login shell, interactive, so aliases and `KEY=value` prefixes work. `model` is the key of
+//  a model in Bionic (LM Studio): its server is started and the model loaded, unloaded again after 30 idle
+//  minutes, before the agent starts. `start` says when it starts by itself: unset, only from the folder's menu;
+//  "open", the first time one of the folder's spaces comes in front; "launch", when the sidebar loads.
+const AGENT_LABEL = "herdr.agent";
+const AGENT_START = { open: "When I open the folder", launch: "When Herdr starts" };
+const AGENT_RUN = 'exec "${SHELL:-/bin/sh}" -ic "$1"';
+const MODEL_READY = 'L=$(command -v lms || echo "$HOME/.lmstudio/bin/lms"); "$L" server start >/dev/null 2>&1; '
+  + '"$L" ps 2>/dev/null | grep -qF -- "$1" || "$L" load "$1" --ttl 1800 -y';
+const agentOf = (machine, id) => folders(machine).list.find((x) => x.id === id)?.agent ?? null;
+const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
+
+// The live terminal running a folder's agent.
+function runningAgent(machine, id) {
+  return terminals().find((k) => k.state === "live" && k.labels?.[AGENT_LABEL] === id && machineOf(k.address) === machine) ?? null;
+}
+
+// A tab's name for an agent: its program, past any `KEY=value` in front.
+const agentName = (command) => command.trim().split(/\s+/).find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) ?? "agent";
+
+// Starts a folder's agent unless it runs: in a new tab of one of the folder's spaces (`front` if it is one), else
+//  in a new space of the folder. Returns what the sidebar needs to label the terminal that comes up, or null.
+async function startAgent(machine, id, front) {
+  const agent = agentOf(machine, id);
+  if (!agent?.command || runningAgent(machine, id)) return null;
+
+  const folder = await startFolder(machine, id);
+  if (folder && !(await isFolder(machine, folder))) {
+    notify({ title: "Can't start the agent", body: `${folder} is not a folder. Fix it in Edit folder.`, level: "error" });
+    return null;
+  }
+  if (agent.model) {
+    const r = await exec("sh", ["-c", MODEL_READY, "sh", agent.model], { on: machine, timeout: 600000 }).catch((er) => ({ code: 1, stdout: "", stderr: String(er) }));
+    if (r.code !== 0) {
+      notify({ title: `Can't load ${agent.model}`, body: `${r.stderr}${r.stdout}`.trim().split("\n").slice(-4).join("\n"), level: "error" });
+      return null;
+    }
+  }
+
+  const argv = ["sh", "-c", AGENT_RUN, "sh", agent.command], name = agentName(agent.command);
+  const before = terminals().map((k) => k.address), ps = panes(), f = folders(machine);
+  const mine = spaces().filter((s) => (s.machine ?? null) === machine && folderOf(s, f, ps) === id);
+  const space = mine.find((s) => s.id === front) ?? mine[0];
+  if (space) run("tab.new", { space: space.id, name, argv, focus: false, ...(folder ? { folder } : {}) });
+  else await newSpaceIn(machine, id, { argv, tab: name });
+  return { machine, id, before, until: Date.now() + 60000 };
 }
 
 // Archived spaces stay in their folder's file: { id, name, label, folder, at, tabs:
@@ -361,7 +414,7 @@ export function tone(t, status) {
 
 const NEW_FOLDER = "New folder";
 // The edit dialog's fields, in the order Tab walks them.
-const FIELDS = ["name", "path", "match"];
+const FIELDS = ["name", "path", "match", "command", "model"];
 
 // A path's last folder name: "~/Projects/herdr/" gives "herdr"; "~" or "/" give "".
 const lastPart = (p) => {
@@ -433,6 +486,9 @@ export default class Spaces extends View {
       this.match = InputState.new({ value: f.match ?? "", placeholder: "e.g. web, ~/code/client-*" });
       this.chosenMode = f.restore ?? null;
       this.chosenEvery = everyMode();
+      this.command = InputState.new({ value: f.agent?.command ?? "", placeholder: "e.g. claude, or OPENAI_BASE_URL=http://localhost:1234/v1 codex" });
+      this.model = InputState.new({ value: f.agent?.model ?? "", placeholder: "Empty: none. A model key from lms ls" });
+      this.chosenStart = f.agent?.start ?? null;
       this.colorState(f.color ?? null, theme().dim);
       // The rules follow the start folder until they're given rules of their own.
       this.mirror = !f.match || f.match === f.path;
@@ -475,8 +531,15 @@ export default class Spaces extends View {
     this.foldedRepos = new Set(JSON.parse(localStorage.getItem("repos.folded") ?? "[]"));
     this.openArchives = new Set(JSON.parse(localStorage.getItem("archive.open") ?? "[]"));
     this.folderLabels = new Map();
+    // Folders' agents to start, one at a time (see startAgents); the folders whose agent was asked for once this run.
+    this.agentQueue = [];
+    this.agentAsked = new Set();
+    this.agentPending = null;
+    this.agentBusy = false;
+    this.agentNext = 0;
+    this.launched = false;
     // Not in the render: reading every agent there took a render past the shell's budget.
-    cx.timer.every(1000, () => readingOnce(() => this.labelFolders(spaces())));
+    cx.timer.every(1000, (cx) => readingOnce(() => { this.labelFolders(spaces()); this.startAgents(cx); }));
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Another screen may have changed them: read every machine's file again now and then.
@@ -524,6 +587,11 @@ export default class Spaces extends View {
     }
 
     if (job?.do === "new") newSpaceIn(job.machine, job.id);
+    if (job?.do === "agent") this.queueAgent(job.machine, job.id);
+    if (job?.do === "stop-agent") {
+      const k = runningAgent(job.machine, job.id);
+      if (k) run("terminal.kill", { terminal: k.address });
+    }
   }
 
   // A space archived or taken back folds the archive it goes to or came from.
@@ -811,6 +879,43 @@ export default class Spaces extends View {
     }
   }
 
+  // Folders' agents: queued from the menu, when Herdr starts (this computer's folders, once their file is read)
+  //  and when a space of a folder comes in front for the first time this run. One starts at a time, 3s apart,
+  //  so a launch with several doesn't load them all at once, and each new terminal gets its folder's label.
+  startAgents(cx) {
+    const now = Date.now(), p = this.agentPending;
+    if (p) {
+      const before = new Set(p.before), fresh = terminals().find((k) => k.state === "live" && !before.has(k.address) && machineOf(k.address) === p.machine);
+      if (fresh) hc(["label", fresh.address, `${AGENT_LABEL}=${p.id}`]).catch(() => null);
+      if (fresh || now > p.until) this.agentPending = null;
+    }
+
+    if (!this.launched && all()[""]) {
+      this.launched = true;
+      for (const f of folders(null).list) if (f.agent?.start === "launch") this.queueAgent(null, f.id);
+    }
+
+    const front = spaces().find((w) => w.active), folder = front ? this.seen.find((e) => e.id === front.id)?.folder ?? null : null;
+    if (folder && agentOf(front.machine ?? null, folder)?.start === "open") this.queueAgent(front.machine ?? null, folder, true);
+
+    if (this.agentPending || this.agentBusy || now < this.agentNext || !this.agentQueue.length) return;
+    const next = this.agentQueue.shift();
+    this.agentBusy = true;
+    cx.spawn(async () => {
+      this.agentPending = await startAgent(next.machine, next.id, front?.id ?? null).catch(() => null);
+      this.agentBusy = false;
+      this.agentNext = Date.now() + 3000;
+    });
+  }
+
+  // `once`: only the first time this run, for a folder that starts its agent by itself.
+  queueAgent(machine, id, once = false) {
+    const k = `${key(machine)}\u0000${id}`;
+    if (once && this.agentAsked.has(k)) return;
+    this.agentAsked.add(k);
+    if (!this.agentQueue.some((q) => q.machine === machine && q.id === id)) this.agentQueue.push({ machine, id });
+  }
+
   menu(w, folder) {
     const g = this.git[where(w, panes())] ?? null;
     // A popup is as tall as its items; height is only the most.
@@ -1064,11 +1169,18 @@ export default class Spaces extends View {
   saveFolder(cx) {
     const { id, machine, fresh, overlay } = this.editing;
     const name = this.name.value().trim(), path = this.path.value().trim() || null, match = this.match.value().trim() || null;
+    const command = this.command.value().trim(), model = this.model.value().trim();
+    // No command, no agent: its model and start go with it.
+    const agent = command ? { command, ...(model ? { model } : {}), ...(this.chosenStart ? { start: this.chosenStart } : {}) } : null;
     const save = () => {
       // A folder deleted while its dialog was open isn't made again; a new one is made now.
       saveFolders(machine, (f) => {
         const list = fresh && !f.list.some((x) => x.id === id) ? [...f.list, { id, name: NEW_FOLDER, folded: false }] : f.list;
-        return { ...f, list: list.map((x) => x.id === id ? { ...x, name: name || x.name, path, match, color: this.color, restore: this.chosenMode } : x) };
+        const set = (x) => {
+          const { agent: _, ...rest } = x;
+          return { ...rest, name: name || x.name, path, match, color: this.color, restore: this.chosenMode, ...(agent ? { agent } : {}) };
+        };
+        return { ...f, list: list.map((x) => x.id === id ? set(x) : x) };
       });
       this.saveRestore(machine, null);
       closeOverlay(overlay);
@@ -1099,7 +1211,7 @@ export default class Spaces extends View {
     const seq = ++this.hintSeq, { machine } = this.editing, value = this[field].value();
     const part = (field === "match" ? value.split(",").at(-1) : value).trim();
     const show = (hints, cx) => { this.hints = hints; this.hintFor = field; this.hintAt = 0; cx.notify(); };
-    if (!part) return show([], cx);
+    if (!part || (field !== "path" && field !== "match")) return show([], cx);
     if (!/[\\/~]/.test(part)) {
       if (field !== "match") return show([], cx);
       const ps = panes(), mine = spaces().filter((s) => (s.machine ?? null) === machine);
@@ -1222,7 +1334,7 @@ export default class Spaces extends View {
         cx.notify();
       })
       .on_click(() => this.toggleFolder(machine, f.id))
-      .on_mouse_down("right", () => openOverlay({ mod: "folders", kind: "popup", width: 210, height: 160, props: { folderMenu: f.id, machine } }));
+      .on_mouse_down("right", () => openOverlay({ mod: "folders", kind: "popup", width: 210, height: 190, props: { folderMenu: f.id, machine } }));
     // Built like a space's avatar: a filled 18px tile in the folder's color, its mark in white.
     const tile = h_flex().size(18).flex_none().rounded(5).items_center().justify_center().bg(f.color ? (MARK[f.color] ?? f.color) : t.dim)
       .child(svg("mods/workspace-chrome/folder.svg").size(13).text_color("#ffffff"));
@@ -1249,6 +1361,9 @@ export default class Spaces extends View {
     return v_flex().id("folder-menu").size_full().p(5).gap(1).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .child(h_flex().px(8).pt(6).pb(8).gap(6).items_center().children([null, ...Object.keys(MARK)].map(swatch)))
       .child(item("folder-space", "New space here", () => sidebarJob({ do: "new", machine, id })))
+      .when(Boolean(agentOf(machine, id)?.command), (el) => el.child(runningAgent(machine, id)
+        ? item("folder-agent-stop", "Stop agent", () => sidebarJob({ do: "stop-agent", machine, id }))
+        : item("folder-agent", "Start agent", () => sidebarJob({ do: "agent", machine, id }))))
       .child(item("folder-edit", "Edit folder…", () => openOverlay({ mod: "folders", kind: "dialog", width: 460, props: { edit: id, machine } })))
       .child(item("folder-delete", "Delete folder", () => {
         // Its archived spaces stay, in no folder.
@@ -1377,6 +1492,9 @@ export default class Spaces extends View {
       .when(this.hintFor === "match" && this.hints.length > 0, (el) => el.child(this.hintList("match", t)))
       .child(this.colorPart(t, { fill: t.dim, label: "Grey", mark: null }, true))
       .children(this.restoreChoices(choice, "As every folder"))
+      .child(field("Agent", this.command, "Started from the folder's menu in a tab of its own, in the login shell, so aliases work."))
+      .child(field("Local model", this.model, "A Bionic (LM Studio) model, loaded before the agent starts and unloaded after 30 idle minutes."))
+      .child(choice("agent-start", "Start the agent by itself", [[null, "Never"], ...Object.entries(AGENT_START)], this.chosenStart, (start) => { this.chosenStart = start; }))
       .when(Boolean(this.problem), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(this.problem)))
       .child(h_flex().pt(4).gap(8).justify_end()
         .child(button("folder-cancel", "Cancel", false, () => closeOverlay(overlay)))
