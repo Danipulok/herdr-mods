@@ -100,10 +100,24 @@ async function newSpaceIn(machine, id) {
 }
 
 // Archived spaces stay in their folder's file: { id, name, label, folder, at, tabs:
-// [{ name, cwd, live, terminal, session }] }. Herdr knows no agent's session, so it comes from
+// [{ name, cwd, live, terminal, session, config }] }. Herdr knows no agent's session, so it comes from
 // ccgram's map, and is resumed in the folder its transcript started in (`cwd`): Claude
 // looks a session up by that folder only. A new chat starts where the tab was (`live`).
+// `config` is the Claude config folder the session lives in when it isn't the default one (see claudeArgv).
 const SESSIONS = "~/.ccgram/session_map.json";
+
+// Claude keeps a session's transcript under `<config folder>/projects/<project>/`, so the path names the config folder a
+//  chat was started with: `~/.claude-s` for an alias like `claudes='CLAUDE_CONFIG_DIR="$HOME/.claude-s" claude'`.
+const configOf = (transcript) => /^(.+)\/projects\/[^/]+\/[^/]+\.jsonl$/.exec(transcript ?? "")?.[1] ?? null;
+
+// How a restored tab starts Claude Code. `--resume` finds a session only in the config folder it was made in, and a new chat
+//  starts in the same one, so it stays on the account its alias picked. Herdr runs `argv` itself, not through a shell, where
+//  an alias would expand, so the folder goes in as CLAUDE_CONFIG_DIR through `env`. The default folder sets nothing: with
+//  the variable set, Claude also reads its settings file from that folder instead of `~/.claude.json`.
+function claudeArgv(c, fresh) {
+  const claude = fresh ? ["claude"] : ["claude", "--resume", c.session];
+  return c.config ? ["env", `CLAUDE_CONFIG_DIR=${c.config}`, ...claude] : claude;
+}
 
 // How a restore starts a tab that had a Claude Code session, the most specific setting first: the one of the archived
 //  space (`restore` of its entry, copied from `restores` when it was archived), of its folder, then of every folder
@@ -135,7 +149,9 @@ async function archive(s, folder) {
     const session = known?.provider_name === "claude" ? known.session_id : null;
     const live = ps.find((p) => p.tab === c.id && p.cwd)?.cwd ?? s.folder;
     const cwd = (session && await startedIn(machine, known.transcript_path)) || live;
-    tabs.push({ name: c.named ? c.name : null, cwd, live, terminal, session });
+    const dir = session ? configOf(known.transcript_path) : null;
+    const config = dir && dir !== `${await expand(machine, "~").catch(() => null)}/.claude` ? dir : null;
+    tabs.push({ name: c.named ? c.name : null, cwd, live, terminal, session, ...(config ? { config } : {}) });
   }
 
   const restore = folders(machine).restores?.[localId(s)] ?? null;
@@ -175,8 +191,7 @@ async function restore(machine, entry, mode) {
 
   // `run` names no result, so the entry leaves the archive, and the other tabs open, only once its space shows up
   //  (see adopt): a `space.new` that fails (`cannot start a terminal`) keeps it, and opens no tab in another space.
-  const argv = (c) => (fresh(c) ? ["claude"] : ["claude", "--resume", c.session]);
-  const start = (c) => ({ ...(startIn(c) ? { folder: startIn(c) } : {}), ...(c.session ? { argv: argv(c) } : {}) });
+  const start = (c) => ({ ...(startIn(c) ? { folder: startIn(c) } : {}), ...(c.session ? { argv: claudeArgv(c, fresh(c)) } : {}) });
   const [first, ...rest] = entry.tabs;
   const tabs = rest.map((c) => ({ ...(c.name ? { name: c.name } : {}), ...start(c) }));
   setShared("space-folders.new", { machine, id: entry.folder, before: spaces().map((s) => s.id), until: Date.now() + 60000, restored: entry.id, tabs });
