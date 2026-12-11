@@ -220,7 +220,7 @@ Switched off in the update dialog and on again from the command line. See Update
 ## Requirements
 
 - The Herdr desktop app with its `herdr-app` CLI. Tested with `herdr-app 0.1.18`; held finish alerts need `herdr-app 0.1.16`, whose layouts name their toast mod; on older versions alerts stay immediate.
-- The `t3-*` mods of [herdr-t3](https://github.com/JinJieBeWater/herdr-t3), installed as its README says: the layout uses its `t3-chrome`, `t3-tabs` and `t3-inbox` mods.
+- The `t3-*` mods of [herdr-t3](https://github.com/JinJieBeWater/herdr-t3), installed as its README says, at commit `c329f3a` or later: the layout uses its `t3-chrome`, `t3-tabs`, `t3-inbox`, `t3-pane`, `t3-actions`, `t3-files`, `t3-menu` and `t3-new-menu` mods. With an older herdr-t3, or a newer one whose layout grew a block the `t3-*` mods rely on, controls such as a tab's close button do nothing; see the layout row under [Where the code comes from](#where-the-code-comes-from).
 - [`just`](https://github.com/casey/just) and [`jq`](https://jqlang.org).
 
 Optional: with [ccgram](https://github.com/alexei-led/ccgram) installed, an archived Claude Code tab is resumed in its session on Restore. Without it, Restore opens a plain terminal in the same folder.
@@ -264,7 +264,7 @@ Your folders stay in `~/.config/herdr-space-folders.json`. Delete that file too 
 | `mods/folders` base | [jankeesvw/herdr-space-folders](https://github.com/jankeesvw/herdr-space-folders) `mods/space-folders` | `d630695db04d852ec89d86dd284f603d133dbba5` |
 | T3 changes in `mods/folders` | [JinJieBeWater/herdr-t3](https://github.com/JinJieBeWater/herdr-t3) `mods/t3-spaces` | `8b8506341a3aa285041f32e757bd48ef67c916bb` |
 | `mods/agent-list` base | [JinJieBeWater/herdr-t3](https://github.com/JinJieBeWater/herdr-t3) `mods/t3-agents` | `8b8506341a3aa285041f32e757bd48ef67c916bb` |
-| `layouts/my-t3.json` | [JinJieBeWater/herdr-t3](https://github.com/JinJieBeWater/herdr-t3) `layouts/herdr-t3.json` | `8b8506341a3aa285041f32e757bd48ef67c916bb` |
+| `layouts/my-t3.json` | [JinJieBeWater/herdr-t3](https://github.com/JinJieBeWater/herdr-t3) `layouts/herdr-t3.json` | `c329f3aea8d8c501a9ac93b65fc1d84763ff0f43` |
 | Both of the above | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) `defaults/mods/spaces` and `defaults/layouts/main.json` | tag `v0.1.10` |
 | `mods/toast-filter` and `mods/agent-list/done.mp3` | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) `defaults/mods/toast` and `assets/sounds/done.mp3` | tag `v0.1.16` (`034f8b85f7e6bb71f8ff55cb4a80c548b2578c0f`) |
 
