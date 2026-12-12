@@ -16,7 +16,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 The window is herdr-t3's, as its [recipe](https://github.com/JinJieBeWater/herdr-t3/blob/8b8506341a3aa285041f32e757bd48ef67c916bb/RECIPE.md) describes: brand bar, sidebar, tabs, panes, agent view. Only the two lists in the sidebar's Lists half differ, split 1:1, each at least 90px.
 
 - **Spaces** (`folders` mod), top to bottom:
-  - A heading `Spaces` (12px medium, `muted`) with two buttons at the right: New folder (`folder-plus`) and New space (`plus`).
+  - A heading `Spaces` (12px medium, `muted`) with two buttons at the right: New folder (`folder-plus`) and New space (`plus`). New space, and every new space in no folder, starts in the machine's default start folder: `start` in its folders file, else home; never wherever the focused terminal is, which `space.new` without `folder` would take.
   - Each folder as a 30px head: an 18px rounded tile in the folder's color with a white folder glyph, the name, then a `+` (new space in this folder), the count of its spaces and a chevron. Colors: `#22a99a`, `#e3814f`, `#5b8def`, `#8b7cf6`, `#3fae6a`, `#d9649a`, or grey for none. Folded, the head also shows the most urgent agent state of its spaces (a spinner or a dot).
   - Under an open folder, its spaces as 30px rows indented 26px: an 18px colored square avatar with the space's initial, the name (at most 150px), and only unusual git info at the right (`repo · branch`, `↑2` in green, `↓1` in red, with `main` and `master` left out). A linked worktree sits under its checkout with tree lines and a branch glyph in place of the avatar.
   - At a folder's end, an `Archive N` row (archive glyph, dim) when it holds archived spaces. Open, it lists them newest first with their age (`3d`).
@@ -55,7 +55,7 @@ The window is herdr-t3's, as its [recipe](https://github.com/JinJieBeWater/herdr
 - `mods/agent-list`: a clone of Herdr's shipped `agents` mod (`0.1.10`) through herdr-t3's `t3-agents`, with `name.js` and `tree.js` copied from it. Commands: `agent.focus`, `terminal.peek`. Shared state `agents.sort`, `agents.pins`, `agents.finishes`. `done.mp3` is Herdr's `assets/sounds/done.mp3` at `v0.1.16`, `silent.mp3` 0.1s of silence.
 - `mods/toast-filter`: Herdr's shipped `toast` mod at `v0.1.16`, plus closing and handing over Herdr's own finish toast (`level: "info"`, action `agent.focus`, title ending ` finished`, no `held`), and appending every toast it is given, that one included (`handedOver: true`), as a JSON line (`kind: "toast"`, `at` in local time, the toast's props) to `${XDG_STATE_HOME:-~/.local/state}/herdr-mods/notifications.jsonl`. Shared state `agents.finishes`. `handoff.js`, the same file in `mods/agent-list` and `mods/folders`, holds that key and the log writer, and `just lint` fails when the copies differ. Each of the three mods renders through it, so a render that throws (shown by Herdr as an error banner over the view until the next render passes) adds a `kind: "render-error"` line with the mod, the message and the stack, once per repeat within 2 s.
 - Shipped mods used: `worktree`, `picker`, `menu`, and icons from `mods/workspace-chrome/`.
-- Files: folders live in `~/.config/herdr-space-folders.json` (`list`, `of`, `archive`, `colors`, `pins`, `at`), the file herdr-space-folders uses.
+- Files: folders live in `~/.config/herdr-space-folders.json` (`list`, `of`, `archive`, `colors`, `pins`, `start`, `at`), the file herdr-space-folders uses.
 
 ## Watch out
 

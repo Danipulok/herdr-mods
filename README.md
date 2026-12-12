@@ -140,7 +140,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 | `alt-down`, `ctrl-shift-pagedown`, `ctrl-space shift-n` | Next space in list order, skipping folded folders |
 | `alt-up`, `ctrl-shift-pageup`, `ctrl-space shift-p` | Previous space |
 | `cmd-shift-w`, `ctrl-shift-w` | Archive the front space |
-| `alt-shift-s` | New space in the front space's folder, started in its start folder, as the folder's `+` |
+| `alt-shift-s` | New space in the front space's folder, started in its start folder, as the folder's `+`; in no folder, started in the default start folder |
 | `cmd-shift-b` | Show or hide the sidebar (herdr-t3) |
 | `cmd-shift-a` | Switch between the tab and the agent view (herdr-t3) |
 | `cmd-shift-s` | Settle an agent in the inbox (herdr-t3) |
@@ -166,6 +166,19 @@ A folder collects every space working in a directory its rules match; when sever
 | `vm-*` | also another machine whose name matches, with all its spaces |
 
 A space dragged into a folder by hand stays there, whatever the rules say. A folder without rules follows its start folder.
+
+### Default start folder
+
+New space at the top of the sidebar, New space here on another machine's header, and `alt-shift-s` from a space in no folder open the new space in the machine's default start folder: home, unless `start` in that machine's `~/.config/herdr-space-folders.json` names another directory. Without one, Herdr would open it wherever the focused terminal is, which is usually some other project.
+
+```json
+{
+  "start": "~/Projects",
+  "list": []
+}
+```
+
+A folder's own start folder wins in that folder. A `start` that is not a directory shows an error and makes no space.
 
 ### Restoring chats
 
@@ -209,7 +222,7 @@ Switched off in the update dialog and on again from the command line. See Update
 
 | Path | Holds |
 | --- | --- |
-| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices and archived spaces; re-read every 15 seconds and on change, and a newer file on disk wins |
+| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices, archived spaces and the default start folder (`start`); re-read every 15 seconds and on change, and a newer file on disk wins |
 | `~/.config/herdr-app/` (or `$XDG_CONFIG_HOME/herdr-app`) | The deployed mods and layout, `keys.json`, `settings.json` |
 | `~/.local/state/herdr-mods/notifications.jsonl` (or `$XDG_STATE_HOME/herdr-mods`) | The notification log, one JSON line each. See Agents. |
 | `~/.cache/herdr-mods/<version>` (or `$XDG_CACHE_HOME/herdr-mods`) | Releases Update downloaded |
