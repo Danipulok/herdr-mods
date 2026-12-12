@@ -1086,6 +1086,14 @@ export default class Spaces extends View {
     });
   }
 
+  // The start folder set by the dialog itself, a hint taken or a folder chosen: `set_value` sends no "change",
+  //  so the rules and the name follow it here as they follow typing. Without this, Tab on a hint left the rules
+  //  at what had been typed before it.
+  followPath() {
+    if (this.mirror) this.match.set_value(this.path.value());
+    this.follow();
+  }
+
   // The name, while it follows the start folder, set to that folder's last part.
   follow() {
     const part = lastPart(this.path.value());
@@ -1120,6 +1128,7 @@ export default class Spaces extends View {
     parts[parts.length - 1] = (parts.length > 1 ? " " : "") + hint;
     const next = parts.join(",");
     input.set_value(next);
+    if (field === "path") this.followPath();
     input.set_selected_range({ start: next.length, end: next.length });
     input.focus();
     this.suggest(field, cx);
@@ -1157,8 +1166,7 @@ export default class Spaces extends View {
       const picked = await pickFolder({ prompt: "Start new spaces in" });
       if (!picked) return;
       this.path.set_value(picked.startsWith(home()) ? `~${picked.slice(home().length)}` : picked);
-      if (this.mirror) this.match.set_value(this.path.value());
-      this.follow();
+      this.followPath();
       cx.notify();
     });
   }
