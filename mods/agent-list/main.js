@@ -1,4 +1,4 @@
-// Agents in grouped or priority views; a parent reads with its sub-agents (tree.js).
+// Agents in priority, grouped or recent-activity views; a parent reads with its sub-agents (tree.js).
 // A viewed done agent stays in Done until left. An agent marked as waiting on a reply
 // from someone else sits in a Waiting group at the bottom until it works again.
 
@@ -14,13 +14,23 @@ const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
+  { id: "recent", label: "Recent activity", icon: "mods/agent-list/history.svg" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
+// A sort's icon: Herdr's own by name, or a path to one of this mod's.
+const iconOf = (s) => (s.icon.includes("/") ? s.icon : `mods/workspace-chrome/${s.icon}.svg`);
+// Recent activity's sections, by when an agent was last active.
+const RECENT = [
+  { id: "rec-now", label: "Active now", status: "working" },
+  { id: "rec-hour", label: "Last hour", status: null },
+  { id: "rec-today", label: "Today", status: null },
+  { id: "rec-older", label: "Earlier", status: null },
+];
 // Agents marked from their right-click menu as waiting on someone else (a client's answer):
 // { address: when it was marked (ms) }. Kept in shared state, so it lasts across restarts.
 const WAITING = "agents.waiting";
-// Groups that start folded: Idle, and Waiting, which is there to be out of the way.
-const foldedAtFirst = (id) => id === "sec-1" || id === "waiting";
+// Groups that start folded: Idle, Earlier, and Waiting, which is there to be out of the way.
+const foldedAtFirst = (id) => id === "sec-1" || id === "rec-older" || id === "waiting";
 // Off the whole numbers, so each stored `sec-<rank>` fold stays on its section.
 const BACKGROUND = 1.5;
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", [BACKGROUND]: "Background", 1: "Idle" };
@@ -142,8 +152,8 @@ export default class Agents extends View {
     if (kept.length !== this.pins.length) this.setPins(kept);
     const over = Object.keys(this.waiting).filter((p) => heard.has(machine(p)) && !live.has(p));
     if (over.length) this.setWaiting(over, false);
-    // Group headers (sp-…, sec-…, pinned, waiting) fold under the same store; only agents' entries end.
-    const ended = Object.keys(this.folded).filter((k) => !/^(sp-|sec-|pinned$|waiting$)/.test(k) && heard.has(machine(k)) && !live.has(k));
+    // Group headers (sp-…, sec-…, rec-…, pinned, waiting) fold under the same store; only agents' entries end.
+    const ended = Object.keys(this.folded).filter((k) => !/^(sp-|sec-|rec-|pinned$|waiting$)/.test(k) && heard.has(machine(k)) && !live.has(k));
     for (const k of ended) delete this.folded[k];
     if (ended.length) localStorage.setItem("folded", JSON.stringify(this.folded));
   }
@@ -188,7 +198,7 @@ export default class Agents extends View {
           setShared("agents.sort", s.id);
           closeOverlay(props().overlay);
         })
-        .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(svg(iconOf(s)).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().child(s.label))
         .when(s.id === on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))));
   }
@@ -301,7 +311,9 @@ export default class Agents extends View {
     const now = Date.now();
     this.track(list, now);
     this.hold(list);
-    const byPriority = sort.id === "priority";
+    const byPriority = sort.id === "priority", byRecent = sort.id === "recent";
+    // Sections in place of space headers: the row then names its space.
+    const sectioned = byPriority || byRecent;
     const under = subAgents(list, all);
     const kidsOf = new Map(list.map((a) => [a.address, under(a.address)]));
     // As shown: its own word with its sub-agents'. Sorted, a viewed done agent keeps Done.
@@ -312,6 +324,12 @@ export default class Agents extends View {
     const urgency = new Map(list.map((a) => [a.address, rankWithBackground(a, RANK[treeStatus(ownStatus(this.word(a), a.address, all), kidsOf.get(a.address))] ?? 0)]));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
+    // Last activity: now while it, or what runs behind it, works; else its last change of state.
+    const activeNow = (a) => shownStatus(a) === "working" || busy(a);
+    const activeAt = (a) => (activeNow(a) ? now : this.since(a));
+    const midnight = new Date(now).setHours(0, 0, 0, 0);
+    const recentOf = (a) => RECENT[activeNow(a) ? 0 : now - this.since(a) < 3600000 ? 1 : this.since(a) >= midnight ? 2 : 3];
+    if (byRecent) list = [...list].sort((x, y) => activeAt(y) - activeAt(x) || y.seq - x.seq);
     this.prune(all);
     // Waiting wins over a pin: a mark set to put the agent out of the way.
     const waits = this.waiting, parked = (a) => a.address in waits;
@@ -398,7 +416,7 @@ export default class Agents extends View {
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(14).flex_none().text_color(lit(`pin-${a.address}`)));
       // A row leads with what the agent is on; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the space follows, dim, and gives way first.
-      const full = byPriority || isPinned || parked(a);
+      const full = sectioned || isPinned || parked(a);
       const name = full ? more ?? (a.space_name || label(a)) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       const where = full && more && a.space_name && a.space_name !== more ? a.space_name : null;
       // Its sub-agents' word, when it isn't its own, is marked as theirs.
@@ -448,14 +466,16 @@ export default class Agents extends View {
           .child(this.status(t, { status: st }, fromKid ? " (sub-agent)" : "").id(`status-${a.address}`)));
     };
 
-    // Groups in list order: spaces (grouped) or priority sections. Agents of a
-    // space are next to each other in agents(), so neighbours make a group.
+    // Groups in list order: spaces (grouped), priority sections or recent-activity
+    // sections. Agents of a space are next to each other in agents(), so neighbours
+    // make a group; sorted lists keep each section's agents together.
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
     for (const a of rest) {
       const r = rankOf(a) || RANK.idle;
-      const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
+      const recent = byRecent ? recentOf(a) : null;
+      const id = byPriority ? `sec-${r}` : byRecent ? recent.id : `sp-${a.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      else groups.push({ id, label: byPriority ? SECTION[r] : byRecent ? recent.label : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : byRecent ? recent.status : null, members: [a] });
     }
     if (waiting.length) groups.push({ id: "waiting", label: "Waiting", status: null, members: waiting });
 
@@ -477,7 +497,7 @@ export default class Agents extends View {
         .font_medium()
         .on_click((_e, cx) => this.toggleFold(g.id, cx, initial))
         .child(div().min_w(0).truncate().text_color(g.status ? t[g.status] : t.dim).child(g.label))
-        .when(byPriority || !open || g.id === "waiting", (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
+        .when(sectioned || !open || g.id === "waiting", (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
         .child(div().flex_1())
         .when(!open, (el) => el
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top })))
@@ -510,8 +530,8 @@ export default class Agents extends View {
                 .text_size(11)
                 .text_color(t.dim)
                 .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "agent-list", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
-                .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
+                .on_click(() => openOverlay({ mod: "agent-list", kind: "popup", width: 200, height: 170, props: { sortMenu: true } }))
+                .child(svg(iconOf(sort)).size(14)),
             ),
       )
       .when(list.length === 0, (el) =>
