@@ -68,9 +68,42 @@ async function readFolders(machine) {
   } catch { return null; }
 }
 
-// A machine's home, asked once, for a start folder written with "~".
+// Path variables, as IDEs have them ($PROJECT_DIR$): "{NAME}" in a start folder, a space's folder or a rule stands
+//  for a directory named once under `vars` in the machine's folders file ({ "PROJECTS_DIR": "~/Projects" }), so a
+//  path is typed from there and not from the root each time. {HOME_DIR} is always home. A variable may use another;
+//  an unknown one, or one that loops, is left as written and named by `unknownVar`.
+const VAR = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+export const pathVars = (data) => ({ ...(data?.vars ?? {}), HOME_DIR: "~" });
+export function fillVars(path, vars) {
+  let out = path;
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(VAR, (m, name) => (typeof vars[name] === "string" ? vars[name] : m));
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+export const unknownVar = (path, vars) => fillVars(path, vars).match(/\{[A-Za-z_][A-Za-z0-9_]*\}/)?.[0] ?? null;
+const unknownProblem = (name) => `${name} is no path variable: name it under "vars" in ${FILE}.`;
+
+// A directory written from the variable whose folder holds it most closely ("{PROJECTS_DIR}/web"), else from
+//  home ("~/web"), else as it is. `home`: that machine's home.
+export function shorten(path, vars, home) {
+  const full = (v) => fillVars(v, vars).replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");
+  const under = (dir) => dir && (path === dir || path.startsWith(dir === "/" ? "/" : `${dir}/`));
+  let best = null;
+  for (const name of Object.keys(vars)) {
+    const dir = name === "HOME_DIR" ? null : full(vars[name]);
+    if (under(dir) && dir !== home && (!best || dir.length > best.dir.length)) best = { name, dir };
+  }
+  if (best) return `{${best.name}}${path.slice(best.dir.length)}`;
+  return under(home) ? `~${path.slice(home.length)}` : path;
+}
+
+// A machine's home, asked once, for a start folder written with "~" or a path variable.
 const homes = {};
 async function expand(machine, path) {
+  path = path && fillVars(path, pathVars(folders(machine)));
   if (!path?.startsWith("~")) return path;
   homes[key(machine)] ??= (await exec("sh", ["-c", 'printf %s "$HOME"'], { on: machine })).stdout.trim();
   return homes[key(machine)] + path.slice(1);
@@ -206,23 +239,24 @@ const ago = (at) => {
 };
 
 // A rule of "Collect spaces from" takes a folder and everything in it. "~" is
-// any home, "*" any one folder name, and a rule starting with neither "/" nor
-// "~" is a folder name at any depth ("web").
-export function rule(pattern) {
-  const p = pattern.trim().replace(/\/+$/, "");
+// any home, "*" any one folder name, "{NAME}" a path variable of `vars`, and a
+// rule starting with neither "/" nor "~" once its variables are filled is a
+// folder name at any depth ("web").
+export function rule(pattern, vars = pathVars()) {
+  const p = fillVars(pattern, vars).trim().replace(/\/+$/, "");
   if (!p) return null;
   const body = p.replace(/^~/, "\u0000").split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")
     .replace("\u0000", "(?:/home/[^/]+|/Users/[^/]+|/root)");
   return new RegExp(`${/^[/~]/.test(p) ? "^" : "(?:^|/)"}${body}(?:/|$)`);
 }
 
-const collects = (f, path) => Boolean(path) && (f.match ?? "").split(",").some((p) => rule(p)?.test(path));
+const collects = (f, path, vars) => Boolean(path) && (f.match ?? "").split(",").some((p) => rule(p, vars)?.test(path));
 
 // How deep into the path a folder's rules reach: 0 when none match. A rule
 // that takes ~/code/client wins over one that takes ~/code; a bare "*" reaches
 // least (it matches the first slash) but still counts.
-const reach = (f, path) => !path ? 0 : Math.max(0, ...(f.match ?? "").split(",").map((p) => {
-  const m = rule(p)?.exec(path);
+const reach = (f, path, vars) => !path ? 0 : Math.max(0, ...(f.match ?? "").split(",").map((p) => {
+  const m = rule(p, vars)?.exec(path);
   return m ? 1 + m.index + m[0].replace(/\/$/, "").length : 0;
 }));
 
@@ -235,17 +269,19 @@ function deepest(list, score) {
 
 // Where a space goes: where it was dragged (or "" for out of every folder), else
 // the folder whose rules reach deepest into the folder it works in.
-function folderOf(s, { list, of }, ps) {
-  const id = of[localId(s)];
+function folderOf(s, data, ps) {
+  const { list, of } = data, id = of[localId(s)];
   if (id !== undefined) return list.some((f) => f.id === id) ? id : null;
-  return deepest(list, (f) => reach(f, place(s, ps)));
+  const vars = pathVars(data);
+  return deepest(list, (f) => reach(f, place(s, ps), vars));
 }
 
 // The folder on this computer that takes in another machine: the first whose
 // rules match its name ("vm-*") or the folder one of its spaces works in. Not
 // the deepest: a machine's name is no path, so its depth says nothing.
 function machineFolder(m, rows, ps) {
-  return folders(null).list.find((f) => collects(f, m) || rows.some((r) => collects(f, place(r.w, ps))))?.id ?? null;
+  const data = folders(null), vars = pathVars(data);
+  return data.list.find((f) => collects(f, m, vars) || rows.some((r) => collects(f, place(r.w, ps), vars)))?.id ?? null;
 }
 
 // `change` maps a machine's folders to the next ones. It is shown at once and
@@ -429,8 +465,8 @@ export default class Spaces extends View {
       this.editing = { id: edit, machine, fresh, overlay };
       this.fields = FIELDS;
       this.name = InputState.new({ value: f.name ?? "" });
-      this.path = InputState.new({ value: f.path ?? "", placeholder: "e.g. ~/Documents/github.com/owner/repo" });
-      this.match = InputState.new({ value: f.match ?? "", placeholder: "e.g. web, ~/code/client-*" });
+      this.path = InputState.new({ value: f.path ?? "", placeholder: "e.g. {PROJECTS_DIR}/owner/repo or ~/code/repo" });
+      this.match = InputState.new({ value: f.match ?? "", placeholder: "e.g. web, {PROJECTS_DIR}/client-*" });
       this.chosenMode = f.restore ?? null;
       this.chosenEvery = everyMode();
       this.colorState(f.color ?? null, theme().dim);
@@ -985,7 +1021,8 @@ export default class Spaces extends View {
     this.problem = null;
 
     for (const field of this.fields) {
-      this[field].on("focus", (_e, cx) => { this.focused = field; cx.notify(); });
+      // An empty path field offers the path variables to start from.
+      this[field].on("focus", (_e, cx) => { this.focused = field; if (field !== "name" && !this[field].value().trim()) this.suggest(field, cx); cx.notify(); });
       this[field].on("change", (_e, cx) => { this.problem = null; if (this.focused === field && field !== "name") this.suggest(field, cx); });
       this[field].on("submit", (_e, cx) => save(cx));
     }
@@ -1033,6 +1070,12 @@ export default class Spaces extends View {
     };
     if (!folder) return save(null);
     if (!pinned && folder === this.live && folder === place({ ...space, machine }, panes())) return save(null);
+    const unknown = unknownVar(folder, pathVars(folders(machine)));
+    if (unknown) {
+      this.problem = unknownProblem(unknown);
+      cx.notify();
+      return;
+    }
 
     cx.spawn(async (cx) => {
       const full = await expand(machine, folder).catch(() => null);
@@ -1073,6 +1116,12 @@ export default class Spaces extends View {
       this.saveRestore(machine, null);
       closeOverlay(overlay);
     };
+    const vars = pathVars(folders(machine)), unknown = [path, match].map((p) => p && unknownVar(p, vars)).find(Boolean);
+    if (unknown) {
+      this.problem = unknownProblem(unknown);
+      cx.notify();
+      return;
+    }
     if (!path) return save();
     if (/[*?[]/.test(path)) {
       this.problem = "Start new spaces in takes one folder, not a pattern: patterns go in Collect spaces from.";
@@ -1094,13 +1143,17 @@ export default class Spaces extends View {
 
   // A field's text completed: the start folder from the folder's machine; the
   // rules' last part the same, or as a bare name from the folders the open
-  // spaces there work in. A slower answer to an older value is dropped.
+  // spaces there work in. An empty folder field, or one opening a "{", lists
+  // the path variables; a path after one completes as written, variable kept.
+  // A slower answer to an older value is dropped.
   suggest(field, cx) {
     const seq = ++this.hintSeq, { machine } = this.editing, value = this[field].value();
     const part = (field === "match" ? value.split(",").at(-1) : value).trim();
     const show = (hints, cx) => { this.hints = hints; this.hintFor = field; this.hintAt = 0; cx.notify(); };
-    if (!part) return show([], cx);
-    if (!/[\\/~]/.test(part)) {
+    const names = Object.keys(pathVars(folders(machine))).map((n) => `{${n}}`);
+    if (!part) return show(field === "match" ? [] : names, cx);
+    if (/^\{[A-Za-z0-9_]*$/.test(part)) return show(names.filter((n) => n.startsWith(part)), cx);
+    if (!/[\\/~{]/.test(part)) {
       if (field !== "match") return show([], cx);
       const ps = panes(), mine = spaces().filter((s) => (s.machine ?? null) === machine);
       return show([...new Set(mine.map((s) => lastPart(place(s, ps) ?? "")))].filter((n) => n && n !== part && n.startsWith(part)).slice(0, 8), cx);
@@ -1109,8 +1162,8 @@ export default class Spaces extends View {
       const full = await expand(machine, part);
       const r = await exec("sh", ["-c", 'ls -d -- "$1"*/ 2>/dev/null | head -8', "sh", full], { on: machine }).catch(() => null);
       if (seq !== this.hintSeq) return;
-      const home = homes[key(machine)], tilde = (d) => part.startsWith("~") && home && d.startsWith(home) ? `~${d.slice(home.length)}` : d;
-      show((r?.stdout ?? "").split("\n").filter(Boolean).map((d) => tilde(d.replace(/\/+$/, ""))).filter((d) => d !== part), cx);
+      const typed = (d) => (full && d.startsWith(full) ? part + d.slice(full.length) : d);
+      show((r?.stdout ?? "").split("\n").filter(Boolean).map((d) => typed(d.replace(/\/+$/, ""))).filter((d) => d !== part), cx);
     });
   }
 
@@ -1151,12 +1204,12 @@ export default class Spaces extends View {
         .on_click((_e, cx) => this.takeHint(h, cx)).child(h)));
   }
 
-  // The system's folder picker, for this computer: home written as "~".
+  // The system's folder picker, for this computer: written from a path variable, else home as "~".
   choose(cx) {
     cx.spawn(async (cx) => {
       const picked = await pickFolder({ prompt: "Start new spaces in" });
       if (!picked) return;
-      this.path.set_value(picked.startsWith(home()) ? `~${picked.slice(home().length)}` : picked);
+      this.path.set_value(shorten(picked, pathVars(folders(null)), home()));
       if (this.mirror) this.match.set_value(this.path.value());
       this.follow();
       cx.notify();
@@ -1369,11 +1422,11 @@ export default class Spaces extends View {
       .on_key_down((e, cx) => this.editKey(e, cx))
       .child(div().text_size(15).font_semibold().child("Edit folder"))
       .child(field("Name", this.name, null))
-      .child(field("Start new spaces in", this.path, "Its + and New space here open a space there.",
+      .child(field("Start new spaces in", this.path, "Its + and New space here open a space there. Start with { for a path variable.",
         machine ? null : button("folder-choose", "Choose…", false, (_e, cx) => this.choose(cx))))
       .when(this.hintFor === "path" && this.hints.length > 0, (el) => el.child(this.hintList("path", t)))
       .child(field("Collect spaces from", this.match,
-        "Spaces working in these folders join this one. Comma-separated: a folder name like web, or a path like ~/code/client-*."))
+        "Spaces working in these folders join this one. Comma-separated: a folder name like web, or a path like ~/code/client-* or {PROJECTS_DIR}/client-*."))
       .when(this.hintFor === "match" && this.hints.length > 0, (el) => el.child(this.hintList("match", t)))
       .child(this.colorPart(t, { fill: t.dim, label: "Grey", mark: null }, true))
       .children(this.restoreChoices(choice, "As every folder"))

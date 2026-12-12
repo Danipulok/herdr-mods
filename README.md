@@ -56,7 +56,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - Right-click a head: color swatches, New space here, Edit folder…, Delete folder.
 - Edit folder:
   - Name.
-  - Start new spaces in: the directory its `+` and New space here open a space in, with Choose… and path completion. A path that is not a directory shows an error.
+  - Start new spaces in: the directory its `+` and New space here open a space in, with Choose… and path completion. It may start from a path variable such as `{PROJECTS_DIR}`; the empty field lists them. A path that is not a directory shows an error.
   - Collect spaces from: comma-separated rules, explained with examples under [Configuration](#configuration). It follows the start folder until you edit it.
   - Color: the presets and grey, a `#rrggbb` field, and hue, saturation and lightness sliders, each track drawn in the colors it gives.
   - Restoring a Claude Code chat from the archive: as every folder, resume it, or start a new one; and the same for every folder.
@@ -163,9 +163,26 @@ A folder collects every space working in a directory its rules match; when sever
 | `~/code/client-*` | `~/code/client-a`, `~/code/client-b`: `*` is any one directory name |
 | `web` | a directory named `web` at any depth, since it starts with neither `/` nor `~` |
 | `/srv/sites` | that absolute path |
+| `{PROJECTS_DIR}/client-*` | the same as the rule with the variable's directory in its place; see [Path variables](#path-variables) |
 | `vm-*` | also another machine whose name matches, with all its spaces |
 
 A space dragged into a folder by hand stays there, whatever the rules say. A folder without rules follows its start folder.
+
+### Path variables
+
+As in an IDE, a path can start from a named directory instead of the root: `{PROJECTS_DIR}/acme` in Start new spaces in, in Collect spaces from, and in a space's Folder. `{HOME_DIR}` is always home; name your own under `vars` in that machine's `~/.config/herdr-space-folders.json`:
+
+```json
+{
+  "vars": {
+    "PROJECTS_DIR": "~/Projects",
+    "CLIENTS_DIR": "{PROJECTS_DIR}/clients"
+  },
+  "list": []
+}
+```
+
+A variable may use another. Each machine has its own, in its own folders file, so the same folder setup can point at different directories on each. In the dialogs, an empty folder field, or one starting with `{`, lists the variables; Tab takes one, and completion goes on after it. Choose… writes the picked directory from the variable that holds it most closely, else from `~`. Saving a path with a variable that is not defined, or that loops, shows an error.
 
 ### Restoring chats
 
@@ -209,7 +226,7 @@ Switched off in the update dialog and on again from the command line. See Update
 
 | Path | Holds |
 | --- | --- |
-| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices and archived spaces; re-read every 15 seconds and on change, and a newer file on disk wins |
+| `~/.config/herdr-space-folders.json` | Folders, rules, colors, restore choices, archived spaces and path variables (`vars`); re-read every 15 seconds and on change, and a newer file on disk wins |
 | `~/.config/herdr-app/` (or `$XDG_CONFIG_HOME/herdr-app`) | The deployed mods and layout, `keys.json`, `settings.json` |
 | `~/.local/state/herdr-mods/notifications.jsonl` (or `$XDG_STATE_HOME/herdr-mods`) | The notification log, one JSON line each. See Agents. |
 | `~/.cache/herdr-mods/<version>` (or `$XDG_CACHE_HOME/herdr-mods`) | Releases Update downloaded |
