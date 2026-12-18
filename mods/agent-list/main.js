@@ -108,6 +108,22 @@ export default class Agents extends View {
     setShared("agents.pins", pins);
   }
 
+  // A pinned agent dragged onto another takes its place: after it when moved down,
+  // before it when moved up. The order is the pins' own, so the inbox shows it too.
+  movePin(from, to) {
+    const pins = this.pins, i = pins.indexOf(from), j = pins.indexOf(to);
+    if (i < 0 || j < 0 || i === j) return;
+    const next = pins.filter((p) => p !== from);
+    next.splice(next.indexOf(to) + (i < j ? 1 : 0), 0, from);
+    this.setPins(next);
+  }
+
+  // Ends a pin drag, wherever the button came up.
+  endPinDrag() {
+    this.dragPin = null;
+    this.overPin = null;
+  }
+
   // Drops pins and fold choices of agents that ended. Only for machines the list has heard from:
   // right after a start, or while a machine connects, its agents aren't listed yet.
   prune(all) {
@@ -322,6 +338,9 @@ export default class Agents extends View {
       const st = shownStatus(a);
       const idle = st === "idle" && !a.focused;
       const isPinned = this.pins.includes(a.address);
+      // A pinned agent being dragged over this pinned row: a line where it would go, as for spaces and folders.
+      const dragging = this.dragPin, aimed = isPinned && dragging && dragging !== a.address && this.overPin === a.address;
+      const down = aimed && this.pins.indexOf(dragging) < this.pins.indexOf(a.address);
       // Shown on hover in the time's slot, as in the shipped list; the status stays.
       const pin = div().id(`pin-${a.address}`).role("button")
         .size(20).flex_none().flex().items_center().justify_center()
@@ -363,6 +382,27 @@ export default class Agents extends View {
           cx.notify();
         })
         // agent.focus, not pane.focus: in tabs it focuses the pane, and it picks what the agent view shows.
+        .when(dragging === a.address && this.overPin !== a.address, (el) => el.opacity(0.5))
+        .when(Boolean(aimed), (el) => el.child(div().absolute().left(0).right(0).h(2).bg(t.accent)
+          .when(down, (line) => line.bottom(0)).when(!down, (line) => line.top(0))))
+        // Pinned rows drag to reorder the Pinned group; any other row is no place to drop one.
+        .when(isPinned, (el) => el.on_mouse_down("left", () => {
+          this.dragPin = a.address;
+          this.overPin = a.address;
+        }))
+        .on_mouse_move((_e, cx) => {
+          const over = isPinned ? a.address : null;
+          if (this.dragPin && this.overPin !== over) {
+            this.overPin = over;
+            cx.notify();
+          }
+        })
+        .on_mouse_up("left", (_e, cx) => {
+          const from = this.dragPin;
+          this.endPinDrag();
+          if (from && isPinned && from !== a.address) this.movePin(from, a.address);
+          cx.notify();
+        })
         .on_click(() => run("agent.focus", { terminal: a.address }))
         .child(h_flex().id(`agent-fold-${a.address}`).size(18).flex_none().items_center().justify_center()
           .when(subs.length > 0, el => el.accessibility_label(this.isFolded(a.address) ? "Expand sub-agents" : "Collapse sub-agents").on_click((_e, cx) => {
@@ -454,6 +494,13 @@ export default class Agents extends View {
       .when(list.length === 0, (el) =>
         el.child(div().px(16).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(8).overflow_y_scroll().children(rows));
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(8).overflow_y_scroll()
+        // Released anywhere but on a pinned row: the drag ends where it started.
+        .on_mouse_up("left", (_e, cx) => {
+          if (!this.dragPin) return;
+          this.endPinDrag();
+          cx.notify();
+        })
+        .children(rows));
   }
 }
