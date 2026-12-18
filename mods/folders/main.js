@@ -16,7 +16,7 @@ import { v_flex, h_flex, InputState, Input, SliderState, Slider, SliderTrack, Sl
 import * as herdr from "herdr";
 import { run, openOverlay, closeOverlay, props, exec, hc, theme, watchFolder, window, pickFolder, home, nextCommand, notify } from "herdr";
 import { recordFailures } from "./handoff.js";
-import { UPDATE, announceInstalled, checkUpdate, install, startChecking, stopChecking, updatePrompt } from "./update.js";
+import { UPDATE, announceInstalled, autoUpdating, checkUpdate, install, setAutoUpdate, startChecking, stopChecking, updatePrompt } from "./update.js";
 
 // Each host read copies its value out of Herdr, and a render read the folders 61 times, spaces and
 //  panes once per section and the colors once per row: on a loaded machine that took a render past
@@ -482,7 +482,7 @@ export default class Spaces extends View {
     // Another screen may have changed them: read every machine's file again now and then.
     this.loadFolders(cx);
     announceInstalled();
-    cx.spawn(async () => checkUpdate());
+    cx.spawn(async () => checkUpdate({ start: true }));
     cx.timer.every(60 * 60 * 1000, (cx) => cx.spawn(async () => checkUpdate()));
     cx.timer.every(15000, cx => this.loadFolders(cx));
     this.watchFolders(cx);
@@ -503,6 +503,7 @@ export default class Spaces extends View {
         if (c === "job") this.job(cx);
         if (c === "update" && shared(UPDATE)) openOverlay({ mod: "folders", kind: "dialog", width: 540, props: { update: true } });
         if (c === "check-updates") { startChecking(); cx.spawn(async () => checkUpdate()); }
+        if (c === "auto-update-on" || c === "auto-update-off") setAutoUpdate(c === "auto-update-on");
         cx.notify();
       }
     });
@@ -1328,6 +1329,7 @@ export default class Spaces extends View {
       .when(Boolean(this.agent), (el) => el.child(agentPart))
       .child(h_flex().pt(4).gap(8)
         .child(button("update-stop", "Stop checking", false, () => { stopChecking(); closeOverlay(overlay); }))
+        .child(button("update-auto", autoUpdating() ? "Stop updating on start" : "Update on every start", false, (_e, cx) => { setAutoUpdate(!autoUpdating()); cx.notify(); }))
         .child(div().flex_1())
         .when(!this.agent, (el) => el.child(button("update-agent", "Use an agent", false, (_e, cx) => { this.agent = true; cx.notify(); })))
         .when(!this.installing, (el) => el.child(button("update-install", this.failure ? "Try again" : "Update", true, update))));

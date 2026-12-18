@@ -1,5 +1,6 @@
 // Looks for a newer herdr-mods release than the one installed, at most every six hours,
 //  and posts a toast once a day while there is one; its click opens the update dialog.
+//  With auto-update on, a release found when the mod starts installs without a click.
 
 import { checking, exec, notify, setShared, shared } from "herdr";
 import { record } from "./handoff.js";
@@ -30,8 +31,16 @@ export const stopChecking = () => remember({ off: true });
 // `herdr-app do folders.check-updates`: on again, and a check right now.
 export const startChecking = () => remember({ off: false, checked: 0, notified: 0 });
 
-export async function checkUpdate() {
-  if (checking() || memo().off || since("checked") < CHECK_MS) return;
+// Off unless turned on, from the update dialog or `herdr-app do folders.auto-update-on` (`-off`).
+//  Turning it on turns the checks on too: it needs them.
+export const autoUpdating = () => Boolean(memo().auto);
+export const setAutoUpdate = (on) => remember(on ? { auto: true, off: false } : { auto: false });
+
+// `start`: the mod has just loaded (Herdr started, or the mods were deployed). With auto-update on,
+//  that check skips the six-hour wait and installs what it finds.
+export async function checkUpdate({ start = false } = {}) {
+  const auto = start && autoUpdating();
+  if (checking() || memo().off || (!auto && since("checked") < CHECK_MS)) return;
 
   remember({ checked: Date.now() });
   // Herdr's `fetch` sends no `User-Agent`, which GitHub answers with 403.
@@ -50,6 +59,7 @@ export async function checkUpdate() {
   }
 
   setShared(UPDATE, { latest, url: release.html_url ?? REPO });
+  if (auto && memo().failed !== latest) return autoInstall(latest);
   if (since("notified") < NOTIFY_MS) return;
 
   remember({ notified: Date.now() });
@@ -77,6 +87,17 @@ export async function install(latest) {
   remember({ installing: null });
   record({ kind: "update-install", latest, code: result.code, stderr: result.stderr });
   return `${result.stdout}${result.stderr}`.trim().split("\n").slice(-6).join("\n") || `the install exited with ${result.code}`;
+}
+
+// A release that fails to install is not tried again at every start: its toast opens the update
+//  dialog, which can still try it or hand it to an agent, and the next release is tried again.
+async function autoInstall(latest) {
+  notify({ title: `Updating herdr-mods to ${latest}`, body: `From ${VERSION}: auto-update is on.`, level: "info" });
+  const failure = await install(latest);
+  if (!failure) return;
+
+  remember({ failed: latest, notified: Date.now() });
+  notify({ title: `herdr-mods ${latest} did not install`, body: failure.split("\n").at(-1), level: "error", action: { name: "folders.update" } });
 }
 
 export function announceInstalled() {

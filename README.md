@@ -37,7 +37,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - **Fewer false finish alerts**: the toast and sound come only once an agent stayed done with nothing running behind it, and every notification, even one gone in seconds, stays in a log file. See Agents.
 - **Agents on other machines**: their spaces get a header of their own, or join the local folder whose rules match them. See Spaces.
 - **Chat bridges that group by project**: each agent terminal carries its folder's name as a Herdr label, for a bridge naming its topics. See Spaces.
-- **Staying up to date**: a toast says when a release is out, and one button installs it. See Updates.
+- **Staying up to date**: a toast says when a release is out, and one button installs it, or, with auto-update on, it installs at start. See Updates.
 <!-- --8<-- [end:use-cases] -->
 
 ## Features
@@ -129,6 +129,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - Update downloads that release into a cache directory (its path is under [Configuration](#configuration)) and runs its `just deploy`; it needs `curl` and `tar` besides the [requirements](#requirements). A toast says when the new version is running.
 - If that fails, or with Use an agent, the dialog shows a prompt to give an agent in a new space, with Copy and Copy and open a new space.
 - Stop checking turns the checks off; `herdr-app do folders.check-updates` turns them on again and checks at once.
+- Update on every start, in the same dialog, or `herdr-app do folders.auto-update-on`, installs a newer release by itself whenever the folders mod starts (Herdr starts, or the mods are deployed), without waiting the 6 hours and without a click; a toast says it is updating, and another when the new version runs. Off unless turned on; `herdr-app do folders.auto-update-off` or Stop updating on start turns it off. A release that fails to install shows an error toast that opens the update dialog and is not tried again by itself; the next release is. Stop checking stops this too.
 
 </details>
 
@@ -203,7 +204,7 @@ The layout's keys sit in the `layout:my-t3` section of the app's `keys.json` (pa
 
 ### Update checks
 
-Switched off in the update dialog and on again from the command line. See Updates.
+Switched off in the update dialog and on again from the command line. Installing at every start is off until you turn it on in the dialog or with `herdr-app do folders.auto-update-on`. See Updates.
 
 ### Files
 
