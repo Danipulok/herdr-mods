@@ -38,6 +38,7 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 - **Agents on other machines**: their spaces get a header of their own, or join the local folder whose rules match them. See Spaces.
 - **Chat bridges that group by project**: each agent terminal carries its folder's name as a Herdr label, for a bridge naming its topics. See Spaces.
 - **Staying up to date**: a toast says when a release is out, and one button installs it. See Updates.
+- **Surviving a reboot**: Herdr brings tabs back as bare shells after a reboot, a logout or a crash; the agents in them come back from a snapshot, the ones cut off mid-turn marked to continue. See Snapshots.
 <!-- --8<-- [end:use-cases] -->
 
 ## Features
@@ -120,6 +121,18 @@ Read https://github.com/Danipulok/herdr-mods and install it into my Herdr app, w
 </details>
 
 <details>
+<summary><b>Snapshots</b>: what is open and each agent's chat, to bring them back after a reboot</summary>
+
+- Herdr keeps spaces, tabs and their terminals when its window closes, but a reboot (a macOS update), a logout or a crash of herdr-core ends every program: the tabs come back as shells in their last folder and every agent is gone, since Herdr never runs a terminal's program again.
+- So the folders mod keeps snapshots: every space and tab, and for each agent the Claude Code chat it is on (from the `sessions/<pid>.json` Claude Code writes in each `~/.claude*` config folder), its state, and what still ran behind an idle one (a shell, a monitor, a workflow). One small JSON file each; written only when something changed.
+- When Herdr starts and the newest snapshot has agents that run nowhere, one toast says how many, with the snapshot's counts (`8 spaces · 12 agents`); click it for the Snapshots dialog. That snapshot is kept aside so later ones can't push it out.
+- Restore resumes each of those agents (`claude --resume`, in its own config folder): in its own tab while that tab is there with a bare shell, else in a new tab of its space, else in its space made again.
+- Agents that were working, waiting on you, or running something in the background get the agents list's needs-you mark after the restore, so you know which to set going again. It goes once the agent works again.
+- The dialog sets how often a snapshot is taken (5, 15 or 30 minutes) and how much to keep (1 hour, 6 hours, a day), lists them with how many of their agents are not running, and takes one now. `herdr-app do folders.snapshots` opens it.
+
+</details>
+
+<details>
 <summary><b>Updates</b>: a toast when a new release is out, installed by one button</summary>
 
 <img src="docs/features/update.png" width="500" alt="The update dialog: Stop checking, Use an agent, Update">
@@ -184,7 +197,7 @@ Shift-click a restore button, or pick from an archived space's right-click menu,
 
 ### Keys
 
-The layout's keys sit in the `layout:my-t3` section of the app's `keys.json` (path under [Files](#files)); the table under Keys lists them. The mods' commands are `folders.next`, `folders.prev`, `folders.archive` and `folders.new`. To add a key of your own:
+The layout's keys sit in the `layout:my-t3` section of the app's `keys.json` (path under [Files](#files)); the table under Keys lists them. The mods' commands are `folders.next`, `folders.prev`, `folders.archive`, `folders.new`, `folders.snapshots` (the Snapshots dialog) and `folders.snapshot` (take one now). To add a key of your own:
 
 ```json
 {
@@ -201,6 +214,10 @@ The layout's keys sit in the `layout:my-t3` section of the app's `keys.json` (pa
 
 `agent-list` rings a finish alert with Herdr's own done sound, `mods/agent-list/done.mp3`, once the agent stayed done, so the repo's `settings.json` points Herdr's done sound at a silent file. Turning sounds off in Herdr's settings (`sounds.enabled` set to `false`) silences it too. With a done sound of your own set in Settings > Alerts, `just deploy` leaves `settings.json` alone and finish alerts ring at once; clear it there to get them held.
 
+### Snapshots
+
+Taken every 5 minutes when something changed, and the last hour of them kept, unless set otherwise in the Snapshots dialog; both are counted in snapshots, so an idle evening or a night with the computer off doesn't wear the history away. They hold spaces, tabs, folders, chat ids and their config folders, not what is on any screen. A chat started with a config folder outside `~/.claude*` is not found.
+
 ### Update checks
 
 Switched off in the update dialog and on again from the command line. See Updates.
@@ -213,6 +230,7 @@ Switched off in the update dialog and on again from the command line. See Update
 | `~/.config/herdr-app/` (or `$XDG_CONFIG_HOME/herdr-app`) | The deployed mods and layout, `keys.json`, `settings.json` |
 | `~/.local/state/herdr-mods/notifications.jsonl` (or `$XDG_STATE_HOME/herdr-mods`) | The notification log, one JSON line each. See Agents. |
 | `~/.cache/herdr-mods/<version>` (or `$XDG_CACHE_HOME/herdr-mods`) | Releases Update downloaded |
+| `~/.local/state/herdr-mods/snapshots/` (or `$XDG_STATE_HOME/herdr-mods`) | Snapshots, and in `lost/` the last 5 whose agents were found not running |
 | `~/.ccgram/session_map.json` | ccgram's Claude Code sessions, read when a space is archived |
 <!-- --8<-- [end:configuration] -->
 
