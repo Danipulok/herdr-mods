@@ -257,6 +257,10 @@ herdr-app do layout.switch --name my-t3
 
 Your folders stay in `~/.config/herdr-space-folders.json`. Delete that file too if no other mod uses it.
 
+## Contributing
+
+The checks, what CI runs on a pull request and how releases are cut are in [CONTRIBUTING.md](https://github.com/Danipulok/herdr-mods/blob/main/CONTRIBUTING.md).
+
 ## Where the code comes from
 
 | Part | Source | Commit |

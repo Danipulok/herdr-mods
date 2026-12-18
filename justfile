@@ -16,6 +16,20 @@ lint:
     cmp mods/toast-filter/handoff.js mods/agent-list/handoff.js
     cmp mods/toast-filter/handoff.js mods/folders/handoff.js
 
+[group("check")]
+[doc("Check the mods without Herdr, as CI does: imports against Herdr's API, roles, icons, what deploy copies, the handoff.js copies, the version")]
+check:
+    node scripts/check.mjs
+
+[group("check")]
+[doc("Refresh scripts/herdr-api.json from the installed Herdr, after upgrading it")]
+api:
+    node scripts/herdr-api.mjs
+
+[group("check")]
+[doc("Run what CI runs on a pull request")]
+ci: check docs-build
+
 [group("docs")]
 [doc("Build the docs site into site/, failing on any warning")]
 docs-build:
